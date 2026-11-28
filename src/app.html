@@ -282,6 +282,7 @@ tr.gap td{color:var(--mute)} tr.dup td{color:var(--bad)}
         <label>Drop parts under (mm)<input type="number" id="sMin" min="0" step="5"></label>
       </div>
       <label class="chk"><input type="checkbox" id="sDedupe"> Remove stacked duplicate objects</label>
+      <div class="row"><label>Double-sided faces<select id="sSides"><option value="both">Keep both sides (safe)</option><option value="one">Keep one side (lighter)</option></select></label></div>
       <div class="note">Each object is simplified on its own, and any that would lose surface (drapes, thin panels) keep their original shape.</div>
     </div>
     <div class="sec">
@@ -353,6 +354,7 @@ tr.gap td{color:var(--mute)} tr.dup td{color:var(--bad)}
       <div class="row">
         <label>Files<select id="scSplit"><option value="screen">One OBJ per screen</option><option value="single">All screens in one OBJ</option></select></label>
       </div>
+      <div class="row"><label>Sit in front of the cabinets (mm)<input type="number" id="scOffset" min="0" max="500" step="1"></label></div>
       <label class="chk"><input type="checkbox" id="scFlipV"> Flip V in exported UVs</label>
       <label class="chk"><input type="checkbox" id="scPng"> Raster test pattern (.png)</label>
       <label class="chk"><input type="checkbox" id="scCsv"> Layout sheet (.csv)</label>
@@ -1179,7 +1181,7 @@ function stageBuild(){
   if(!ST.summary) return;
   if(ST.busy){ ST.pending=true; return; }
   const o=stageOpts(); ST.busy=true; stageProgress(0,'Optimising… 0%');
-  stageWorker().postMessage({type:'build',opts:{units:o.units,up:o.up,floor:o.floor,weldMm:o.weld,errorMm:o.err,minSizeMm:o.min,dedupe:o.dedupe,ratio:0,modes:o.modes}});
+  stageWorker().postMessage({type:'build',opts:{units:o.units,up:o.up,floor:o.floor,weldMm:o.weld,errorMm:o.err,minSizeMm:o.min,dedupe:o.dedupe,backToBack:o.sides||'both',ratio:0,modes:o.modes}});
 }
 const stageBuildSoon=()=>{ clearTimeout(ST.t); ST.t=setTimeout(stageBuild,350); };
 function commitQuiet(){ lastSnap=JSON.stringify(S); save(); }
@@ -1189,7 +1191,7 @@ function estSize(m){ const o=stageOpts(); const vb=o.dec==4?27:24, fb=o.norm==='
 function syncStageControls(){
   const o=stageOpts();
   $('sUnits').value=o.units; $('sUp').value=o.up; $('sFloor').checked=!!o.floor; $('sPreset').value=o.preset||'custom';
-  $('sErr').value=o.err; $('sWeld').value=o.weld; $('sMin').value=o.min; $('sDedupe').checked=!!o.dedupe;
+  $('sErr').value=o.err; $('sWeld').value=o.weld; $('sMin').value=o.min; $('sDedupe').checked=!!o.dedupe; $('sSides').value=o.sides||'both';
   $('sDec').value=String(o.dec); $('sNorm').value=o.norm; $('sSplit').value=o.split;
 }
 function renderStage(){
@@ -1201,7 +1203,7 @@ function renderStage(){
   $('sStats').innerHTML=st.map(([k,v,c])=>`<div class="stat ${c}"><b>${v}</b><span>${k}</span></div>`).join('');
   if(!s){ $('sRows').innerHTML='<tr><td colspan="7" class="l empty">Open a Vectorworks OBJ to see its classes here.</td></tr>'; $('sExport').disabled=true; $('sExportNote').textContent=''; return; }
   $('sRows').innerHTML=s.classes.map((c,i)=>{ const m=M&&M.find(x=>x.name===c.name), mode=o.modes[c.name]||'simplify';
-    const notes=m?[m.dropped.small?`${m.dropped.small} small parts dropped`:'',m.dropped.dup?`${m.dropped.dup} duplicates removed`:'',m.kept?`${m.kept} kept as-is to protect their shape`:''].filter(Boolean).join(' · '):'';
+    const notes=m?[m.dropped.small?`${m.dropped.small} small parts dropped`:'',m.dropped.dup?`${m.dropped.dup} duplicates removed`:'',m.dropped.faces?`${m.dropped.faces.toLocaleString()} stacked faces removed`:'',m.dropped.sides?`${m.dropped.sides.toLocaleString()} back faces removed`:'',m.kept?`${m.kept} kept as-is to protect their shape`:''].filter(Boolean).join(' · '):'';
     return `<tr><td class="l"><i class="sw" style="background:${classColor(c.name)}"></i>${esc(c.name)}</td><td>${c.objects.toLocaleString()}</td><td>${fmtN(c.tris)}</td>
       <td class="l"><select data-cls="${esc(c.name)}" aria-label="Treatment for ${esc(c.name)}">${[['simplify','Simplify'],['full','Keep full detail'],['boxes','Bounding boxes'],['off','Leave out']].map(([k,l])=>`<option value="${k}" ${mode===k?'selected':''}>${l}</option>`).join('')}</select></td>
       <td>${m?(m.mode==='off'?'–':fmtN(m.trisOut)):'…'}</td><td>${m&&m.mode!=='off'?fmtB(estSize(m)):'–'}</td><td class="l note">${esc(notes)}</td></tr>`; }).join('');
@@ -1214,7 +1216,7 @@ function bindStage(id,key,parse,rebuild=true){ $(id).addEventListener('change',e
   if(['err','weld','min'].includes(key)){ o.preset='custom'; $('sPreset').value='custom'; }
   commitQuiet(); if(rebuild) stageBuildSoon(); else renderStage(); }); }
 bindStage('sUnits','units',v=>v); bindStage('sUp','up',v=>v); bindStage('sFloor','floor',v=>!!v);
-bindStage('sErr','err',v=>Math.max(.5,+v||10)); bindStage('sWeld','weld',v=>Math.max(0,+v||0)); bindStage('sMin','min',v=>Math.max(0,+v||0)); bindStage('sDedupe','dedupe',v=>!!v);
+bindStage('sErr','err',v=>Math.max(.5,+v||10)); bindStage('sWeld','weld',v=>Math.max(0,+v||0)); bindStage('sMin','min',v=>Math.max(0,+v||0)); bindStage('sDedupe','dedupe',v=>!!v); bindStage('sSides','sides',v=>v);
 bindStage('sDec','dec',v=>+v,false); bindStage('sNorm','norm',v=>v,false); bindStage('sSplit','split',v=>v,false);
 $('sPreset').addEventListener('change',e=>{ const o=stageOpts(), p=PRESETS[e.target.value]; o.preset=e.target.value; if(p){ o.err=p.err; o.weld=p.weld; o.min=p.min; } syncStageControls(); commitQuiet(); stageBuildSoon(); });
 $('sFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(f) stageLoad(f); e.target.value=''; });
@@ -1472,7 +1474,7 @@ function scChanged(){ SC.patDirty=true; SC.texDirty=true; scSave(); scRenderAll(
 function scSyncControls(){ const o=scOpts();
   $('scUnits').value=o.units; $('scUp').value=o.up; $('scDepth').value=o.maxDepth; $('scMin').value=o.minSize; $('scGap').value=o.gap; $('scHoriz').checked=!!o.horizontal;
   $('scRW').value=o.raster.w; $('scRH').value=o.raster.h; $('scPitch').value=o.pitch; $('scSnap').value=String(o.snap); $('scFit').checked=!!o.fit;
-  $('scSplit').value=o.split; $('scFlipV').checked=!!o.flipV; $('scPng').checked=!!o.png; $('scCsv').checked=!!o.csv; }
+  $('scOffset').value=o.offset??5; $('scSplit').value=o.split; $('scFlipV').checked=!!o.flipV; $('scPng').checked=!!o.png; $('scCsv').checked=!!o.csv; }
 function scRenderClasses(){
   const o=scOpts(), cl=SC.summary?.classes||[];
   if(!cl.length){ $('scClasses').innerHTML='Load a model to choose classes.'; return; }
@@ -1560,6 +1562,7 @@ scBind('scDepth',(o,v)=>o.maxDepth=Math.max(1,+v||400),true); scBind('scMin',(o,
 scBind('scRW',(o,v)=>{ o.raster.w=Math.max(16,Math.min(16384,Math.round(+v||3840))); SC.patDirty=true; setTimeout(scFit2d); });
 scBind('scRH',(o,v)=>{ o.raster.h=Math.max(16,Math.min(16384,Math.round(+v||2160))); SC.patDirty=true; setTimeout(scFit2d); });
 scBind('scPitch',(o,v)=>o.pitch=Math.max(0.5,+v||3.9)); scBind('scSnap',(o,v)=>o.snap=+v||1); scBind('scFit',(o,v)=>o.fit=!!v);
+scBind('scOffset',(o,v)=>o.offset=Math.max(0,Math.min(500,+v||0)));
 scBind('scSplit',(o,v)=>o.split=v); scBind('scFlipV',(o,v)=>o.flipV=!!v); scBind('scPng',(o,v)=>o.png=!!v); scBind('scCsv',(o,v)=>o.csv=!!v);
 $('scAuto').onclick=()=>{ const k=scAutoLayout(); scChanged(); scFit2d(); toast(k<1?`Packed at ${Math.round(k*100)}% of native to fit the raster`:'Packed at native resolution'); };
 $('scFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(f) screensLoad(f); e.target.value=''; });
@@ -1570,7 +1573,9 @@ document.querySelectorAll('.sctab').forEach(b=>b.onclick=()=>{ SC.tab=b.dataset.
 /* ================= screens: geometry ================= */
 // Returns {pos, uv, nrm, idx} in metres for one screen, with UVs pointing into its raster area.
 function scGeometry(s,flipV){
-  const it=scItem(s), f=scFrame(s), {n,r,u,x0,x1,y0,y1,front}=f, W=x1-x0||1, H=y1-y0||1;
+  const it=scItem(s), f=scFrame(s), {n,r,u,x0,x1,y0,y1}=f, W=x1-x0||1, H=y1-y0||1;
+  // sit the screen just in front of the cabinets so it never shares a plane with the stage model (z-fighting)
+  const lift=(scOpts().offset??5)/1000, front=f.front+lift;
   if(it.mode!=='faces'){
     const pos=[], uv=[];
     for(const [sN,tN] of [[0,0],[1,0],[1,1],[0,1]]){ const a=x0+sN*W, b=y0+tN*H; for(let k=0;k<3;k++) pos.push(r[k]*a+u[k]*b+n[k]*front); uv.push(...scUV(it,sN,tN,flipV)); }
@@ -1581,9 +1586,9 @@ function scGeometry(s,flipV){
   const at=v=>[P[v*3],P[v*3+1],P[v*3+2]];
   for(let t=0;t<I.length;t+=3){ let A=at(I[t]),B=at(I[t+1]),C=at(I[t+2]);
     const fn=norm(cross(B.map((v,i)=>v-A[i]),C.map((v,i)=>v-A[i]))); const dn=dot(fn,n);
-    if(Math.abs(dn)<0.7||Math.min(dot(A,n),dot(B,n),dot(C,n))<front-tol) continue;
+    if(Math.abs(dn)<0.7||Math.min(dot(A,n),dot(B,n),dot(C,n))<f.front-tol) continue;
     if(dn<0) [B,C]=[C,B];
-    for(const p of [A,B,C]){ idx.push(pos.length/3); pos.push(...p); uv.push(...scUV(it,(dot(p,r)-x0)/W,(dot(p,u)-y0)/H,flipV)); } }
+    for(const q of [A,B,C]){ const p=q.map((v,i)=>v+n[i]*lift); idx.push(pos.length/3); pos.push(...p); uv.push(...scUV(it,(dot(p,r)-x0)/W,(dot(p,u)-y0)/H,flipV)); } }
   return {pos:new Float32Array(pos),uv:new Float32Array(uv),nrm:n,idx:new Uint32Array(idx)};
 }
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
@@ -1609,22 +1614,21 @@ function scBuild3d(refit){
   if(!T.tex||SC.texDirty){ const pat=scPattern(); if(T.tex) T.tex.dispose(); T.tex=new THREE.CanvasTexture(pat); T.tex.anisotropy=4; T.tex.encoding=THREE.sRGBEncoding; SC.texDirty=false;
     T.mat?.dispose(); T.mat=new THREE.MeshBasicMaterial({map:T.tex,side:THREE.FrontSide}); }
   T.back=T.back||new THREE.MeshBasicMaterial({color:0x2b2c37,side:THREE.BackSide});
-  T.ghost=T.ghost||new THREE.MeshLambertMaterial({color:0x8b8d99,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide});
+  T.ghost=T.ghost||new THREE.MeshLambertMaterial({color:0x8b8d99,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:8});
   for(const s of SC.list){
     const og=new THREE.BufferGeometry(); og.setAttribute('position',new THREE.BufferAttribute(s.positions,3)); og.setIndex(new THREE.BufferAttribute(s.indices,1)); og.computeVertexNormals();
     T.grp.add(new THREE.Mesh(og,T.ghost));
     const it=scItem(s); if(!it.on||it.x==null) continue;
     const G=scGeometry(s,false); if(!G.idx.length) continue;
     const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.BufferAttribute(G.pos,3)); geo.setAttribute('uv',new THREE.BufferAttribute(G.uv,2)); geo.setIndex(new THREE.BufferAttribute(G.idx,1)); geo.computeVertexNormals();
-    // lift a hair off the cabinet front so the pattern never z-fights with the source geometry
-    const m1=new THREE.Mesh(geo,T.mat); m1.position.set(G.nrm[0]*0.003,G.nrm[1]*0.003,G.nrm[2]*0.003); T.grp.add(m1);
-    const m2=new THREE.Mesh(geo,T.back); m2.position.copy(m1.position); T.grp.add(m2);
+    const m1=new THREE.Mesh(geo,T.mat); m1.renderOrder=2; T.grp.add(m1);
+    const m2=new THREE.Mesh(geo,T.back); m2.renderOrder=2; T.grp.add(m2);
   }
   T.dirty=true; if(refit) scFit3d();
 }
 function scFit3d(){ const T=SC.three; if(!T) return; const box=new THREE.Box3().setFromObject(T.grp); if(box.isEmpty()) return;
   const c=box.getCenter(new THREE.Vector3()), sz=box.getSize(new THREE.Vector3()).length();
-  T.ctl.target.copy(c); T.cam.position.set(c.x,c.y+sz*.15,c.z+sz*1.1); T.cam.near=sz/2000; T.cam.far=sz*30; T.cam.updateProjectionMatrix(); T.grid.position.y=Math.min(0,box.min.y); T.fitted=true; T.dirty=true; }
+  T.ctl.target.copy(c); T.cam.position.set(c.x,c.y+sz*.15,c.z+sz*1.1); T.cam.near=sz/300; T.cam.far=sz*30; T.cam.updateProjectionMatrix(); T.grid.position.y=Math.min(0,box.min.y); T.fitted=true; T.dirty=true; }
 $('scFit3d').onclick=scFit3d;
 
 /* ================= screens: export ================= */

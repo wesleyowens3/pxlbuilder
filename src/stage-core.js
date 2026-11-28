@@ -109,7 +109,7 @@ function processModel(m, opts, simplifier, progress = () => {}) {
   classes.forEach((cls, ci) => {
     const mode = (opts.modes && opts.modes[cls]) || 'simplify';
     const objs = m.objects.filter(o => o.cls === cls);
-    const res = { name: cls, mode, guarded: 0, kept: 0, objectsIn: objs.length, trisIn: objs.reduce((a, o) => a + o.f1 - o.f0, 0), objectsOut: 0, dropped: { small: 0, dup: 0 }, positions: null, indices: null };
+    const res = { name: cls, mode, guarded: 0, kept: 0, objectsIn: objs.length, trisIn: objs.reduce((a, o) => a + o.f1 - o.f0, 0), objectsOut: 0, dropped: { small: 0, dup: 0, faces: 0, sides: 0 }, positions: null, indices: null };
     if (mode === 'off') { out.push(res); return; }
     // filter: tiny parts and stacked duplicates (same geometry at the same place)
     const seen = new Set(), keep = [];
@@ -143,10 +143,20 @@ function processModel(m, opts, simplifier, progress = () => {}) {
       r = map.get(key); if (r === undefined) { r = pos.n / 3; pos.push3(x, y, z); map.set(key, r); }
       remap.set(v, r); return r;
     };
-    const spans = [];
+    const spans = [], faceSeen = opts.dedupeFaces === false ? null : new Map();
     for (const o of keep) { const s0 = idx.n; for (let t = o.f0 * 3; t < o.f1 * 3; t += 3) {
       const a = vid(T[t]), b = vid(T[t + 1]), c = vid(T[t + 2]);
-      if (a !== b && b !== c && a !== c) idx.push3(a, b, c);
+      if (a === b || b === c || a === c) continue;
+      if (faceSeen) {
+        // Stacked faces: the same three corners twice flicker in disguise. Same winding is always a pure copy.
+        // Reversed winding is how Vectorworks writes a double-sided face; drop it only when asked (backToBack: 'one').
+        let x = a, y = b, z = c; while (!(x < y && x < z)) { const w = x; x = y; y = z; z = w; } // rotate, keeping the winding
+        const k = x * 2097152 + y; let s = faceSeen.get(k); if (s === undefined) { s = new Set(); faceSeen.set(k, s); }
+        if (s.has(z)) { res.dropped.faces++; continue; }
+        if (opts.backToBack === 'one') { const s2 = faceSeen.get(x * 2097152 + z); if (s2 && s2.has(y)) { res.dropped.sides++; continue; } }
+        s.add(z);
+      }
+      idx.push3(a, b, c);
     } if (idx.n > s0) spans.push([s0, idx.n]); }
     let positions = pos.done().slice(), indices = idx.done().slice();
     if (mode === 'simplify' && simplifier && indices.length > 0) {

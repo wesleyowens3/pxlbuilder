@@ -5,10 +5,12 @@ disguise prep tools by PXLBOX.
 - **Stage** — turn heavy Vectorworks OBJ exports into light disguise props: one OBJ per class, metres, Y up, shared origin.
   Per class: simplify, keep full detail, bounding boxes, or leave out. Welds duplicate vertices, drops tiny parts and stacked duplicates,
   and protects thin parts (drapes, panels) that simplification would otherwise erase.
+  Removes stacked duplicate faces (they flicker in disguise); optionally keeps only one side of double-sided faces.
 - **Screens** — find the LED walls and projection surfaces in a Vectorworks OBJ (cabinets merged into one screen each),
   rebuild each as a clean quad (or keep its front faces), and UV map it into a shared raster at its native resolution
   (size ÷ pixel pitch). Adjust each screen's raster area in the UV editor (move, resize, rotate 90°, flip), check it on the
   3D view with a test pattern, and export per-screen or combined OBJs with UVs, plus the raster test pattern (.png) and a layout sheet (.csv).
+  Screens sit a few millimetres in front of their cabinets (5 mm by default) so they never z-fight with the Stage export.
 - **DMX Screens** — lay out pixel fixtures on a raster, patch them, and export a disguise DMX table (`x,y,universe,channel`).
   Imports Resolume Advanced Output (Lumiverse) XML, GDTF fixtures and OBJ meshes.
 
