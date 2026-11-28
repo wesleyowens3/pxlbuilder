@@ -1,0 +1,150 @@
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeTheme } = require('electron');
+const fs = require('fs/promises');
+const fsSync = require('fs');
+const path = require('path');
+const https = require('https');
+
+/* ---------- update check: compares with the latest GitHub release ---------- */
+const RELEASES = { host: 'api.github.com', path: '/repos/wesleyowens3/pxlbuilder/releases/latest' };
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+function checkForUpdates(manual) {
+  const req = https.get({ ...RELEASES, headers: { 'User-Agent': 'PXLBuilder', Accept: 'application/vnd.github+json' }, timeout: 8000 }, res => {
+    let body = ''; res.on('data', c => body += c);
+    res.on('end', async () => {
+      try {
+        if (res.statusCode !== 200) throw new Error('no release yet');
+        const rel = JSON.parse(body), latest = String(rel.tag_name || '').replace(/^v/, '');
+        if (latest && newer(latest, app.getVersion())) {
+          const r = await dialog.showMessageBox(win, { type: 'info', message: `PXLBuilder ${latest} is available`,
+            detail: `You have ${app.getVersion()}. Download the new version from the release page.`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
+          if (r.response === 0) shell.openExternal(rel.html_url);
+        } else if (manual) dialog.showMessageBox(win, { type: 'info', message: 'PXLBuilder is up to date', detail: `Version ${app.getVersion()}.` });
+      } catch (e) { if (manual) dialog.showMessageBox(win, { type: 'warning', message: 'Could not check for updates', detail: e.message }); }
+    });
+  });
+  req.on('timeout', () => req.destroy(new Error('timed out')));
+  req.on('error', e => { if (manual) dialog.showMessageBox(win, { type: 'warning', message: 'Could not check for updates', detail: e.message }); });
+}
+
+const isMac = process.platform === 'darwin';
+let win;
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1480, height: 960, minWidth: 1000, minHeight: 680,
+    title: 'PXLBuilder',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#121318' : '#f3f3f5',
+    titleBarStyle: isMac ? 'hiddenInset' : 'default',
+    icon: path.join(__dirname, 'build', 'icon.png'),
+    show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+  });
+  win.loadFile(path.join(__dirname, 'app', 'index.html'));
+  // an .obj passed on the command line (or via "Open With") goes straight into the Stage module
+  const argObj = process.argv.slice(1).find(a => /\.obj$/i.test(a) && fsSync.existsSync(a));
+  if (argObj) win.webContents.once('did-finish-load', () => { win.webContents.send('cmd', 'modStage'); streamObj(argObj).catch(() => {}); });
+  win.once('ready-to-show', () => { win.show(); if (app.isPackaged) setTimeout(() => checkForUpdates(false), 4000); });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('https://')) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', e => e.preventDefault());
+}
+
+ipcMain.handle('save', async (_e, { name, data }) => {
+  const ext = path.extname(name).slice(1) || 'txt';
+  const r = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  if (r.canceled || !r.filePath) return null;
+  await fs.writeFile(r.filePath, typeof data === 'string' ? data : Buffer.from(data));
+  return r.filePath;
+});
+
+ipcMain.handle('saveMany', async (_e, { files }) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a folder for the exported files', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  for (const f of files) await fs.writeFile(path.join(r.filePaths[0], f.name), typeof f.data === 'string' ? f.data : Buffer.from(f.data));
+  shell.showItemInFolder(path.join(r.filePaths[0], files[0].name));
+  return r.filePaths[0];
+});
+
+// OBJ models can be hundreds of MB: stream them to the renderer in chunks instead of one buffer.
+function streamObj(p) {
+  return new Promise((resolve, reject) => {
+    const size = fsSync.statSync(p).size;
+    win.webContents.send('stream', { kind: 'begin', name: path.basename(p), size });
+    fsSync.createReadStream(p, { highWaterMark: 8 << 20 })
+      .on('data', chunk => win.webContents.send('stream', { kind: 'chunk', data: chunk }))
+      .on('end', () => { win.webContents.send('stream', { kind: 'end' }); resolve(); })
+      .on('error', reject);
+  });
+}
+async function openFiles(filters) {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters });
+  if (r.canceled) return;
+  const small = [];
+  for (const p of r.filePaths) {
+    if (/\.obj$/i.test(p) && fsSync.statSync(p).size > 40e6) await streamObj(p);
+    else small.push({ name: path.basename(p), data: await fs.readFile(p) });
+  }
+  if (small.length) win.webContents.send('files', small);
+}
+async function openStageObj() {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'OBJ model', extensions: ['obj'] }] });
+  if (r.canceled || !r.filePaths[0]) return;
+  win.webContents.send('cmd', 'modStage');
+  await streamObj(r.filePaths[0]);
+}
+const send = cmd => () => win && win.webContents.send('cmd', cmd);
+
+const template = [
+  ...(isMac ? [{ label: app.name, submenu: [{ role: 'about' }, { label: 'Check for Updates…', click: () => checkForUpdates(true) }, { type: 'separator' },
+    { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }] : []),
+  { label: 'File', submenu: [
+    { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send('new') },
+    { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => openFiles([{ name: 'PXLBuilder, Resolume, GDTF, OBJ', extensions: ['json', 'xml', 'gdtf', 'obj'] }]) },
+    { type: 'separator' },
+    { label: 'Import Vectorworks OBJ into Stage…', accelerator: 'CmdOrCtrl+I', click: () => openStageObj() },
+    { label: 'Import Resolume Advanced Output…', click: () => openFiles([{ name: 'Resolume XML', extensions: ['xml'] }]) },
+    { label: 'Import GDTF…', accelerator: 'CmdOrCtrl+Shift+G', click: () => openFiles([{ name: 'GDTF', extensions: ['gdtf'] }]) },
+    { label: 'Load OBJ…', click: () => openFiles([{ name: 'OBJ', extensions: ['obj'] }]) },
+    { type: 'separator' },
+    { label: 'Save Project…', accelerator: 'CmdOrCtrl+S', click: send('save') },
+    { label: 'Export disguise CSV…', accelerator: 'CmdOrCtrl+E', click: send('export') },
+    { label: 'Copy CSV', accelerator: 'CmdOrCtrl+Shift+C', click: send('copy') },
+    ...(isMac ? [] : [{ type: 'separator' }, { role: 'quit' }])
+  ]},
+  { label: 'Edit', submenu: [
+    { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: send('undo') },
+    { label: 'Redo', accelerator: isMac ? 'Shift+Cmd+Z' : 'Ctrl+Y', click: send('redo') },
+    { type: 'separator' },
+    { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+    { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: send('selectAll') },
+    { type: 'separator' },
+    { label: 'Duplicate', accelerator: 'CmdOrCtrl+D', click: send('duplicate') },
+    { label: 'Rotate 90°', click: send('rotate') },
+    { label: 'New Fixture Type', accelerator: 'CmdOrCtrl+Shift+N', click: send('newType') },
+    { label: 'Auto-patch All', accelerator: 'CmdOrCtrl+Shift+P', click: send('autopatch') }
+  ]},
+  { label: 'View', submenu: [
+    { label: 'Stage', accelerator: 'CmdOrCtrl+Shift+1', click: send('modStage') },
+    { label: 'DMX Screens', accelerator: 'CmdOrCtrl+Shift+2', click: send('modDmx') },
+    { type: 'separator' },
+    { label: 'Raster', accelerator: 'CmdOrCtrl+1', click: send('tabRaster') },
+    { label: '3D', accelerator: 'CmdOrCtrl+2', click: send('tab3d') },
+    { label: 'Patch Table', accelerator: 'CmdOrCtrl+3', click: send('tabTable') },
+    { type: 'separator' },
+    { label: 'Fit', accelerator: 'CmdOrCtrl+0', click: send('fit') },
+    { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: send('zoomIn') },
+    { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: send('zoomOut') },
+    { type: 'separator' },
+    { role: 'togglefullscreen' }, { role: 'toggleDevTools' }
+  ]},
+  { role: 'windowMenu' },
+  ...(isMac ? [] : [{ label: 'Help', submenu: [{ label: 'Check for Updates…', click: () => checkForUpdates(true) }] }])
+];
+
+app.setName('PXLBuilder');
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  createWindow();
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+});
+app.on('window-all-closed', () => { if (!isMac) app.quit(); });

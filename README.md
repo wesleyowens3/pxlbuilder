@@ -1,0 +1,78 @@
+# PXLBuilder
+
+disguise prep tools by PXLBOX.
+
+- **Stage** — turn heavy Vectorworks OBJ exports into light disguise props: one OBJ per class, metres, Y up, shared origin.
+  Per class: simplify, keep full detail, bounding boxes, or leave out. Welds duplicate vertices, drops tiny parts and stacked duplicates,
+  and protects thin parts (drapes, panels) that simplification would otherwise erase.
+- **DMX Screens** — lay out pixel fixtures on a raster, patch them, and export a disguise DMX table (`x,y,universe,channel`).
+  Imports Resolume Advanced Output (Lumiverse) XML, GDTF fixtures and OBJ meshes.
+
+Reference result (663 MB Vectorworks 2016 OBJ, 7.8M triangles, 4 classes): 424k triangles, 11 MB across 4 files on the
+Balanced preset, about 8 s to load and optimise.
+
+## Install
+
+Download the latest zip for your computer from **[Releases](https://github.com/wesleyowens3/pxlbuilder/releases/latest)**:
+Mac Apple Silicon (M1–M4), Mac Intel, or Windows. PXLBuilder checks for new versions when it starts
+(and from *Check for Updates…* in the app menu on Mac, or the Help menu on Windows).
+
+**macOS** — unzip and drag `PXLBuilder.app` to Applications.
+Until the builds are signed with an Apple Developer ID, macOS blocks the first launch of each new version:
+open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. No Terminal needed.
+Once the signing secrets below are set, releases open with a normal double-click.
+
+**Windows** — unzip anywhere and run `PXLBuilder.exe`. SmartScreen may warn because the build is not code-signed:
+choose *More info → Run anyway*.
+
+## Releasing a new version
+
+1. Bump `version` in `package.json` and commit.
+2. Tag and push: `git tag v1.2.0 && git push origin v1.2.0`.
+3. The **Release** workflow builds macOS (Apple Silicon + Intel) and Windows and publishes them as a GitHub release.
+
+Run the workflow by hand from the Actions tab for test builds (attached to the run, not published).
+
+## Signing macOS builds (Apple Developer ID)
+
+Add these repository secrets (**Settings → Secrets and variables → Actions**). With them in place, every release is signed
+and notarised by Apple and opens without warnings. Without them, builds are ad-hoc signed (the *Open Anyway* step above).
+
+| Secret | What it is |
+|---|---|
+| `MAC_CERT_P12` | Your **Developer ID Application** certificate exported from Keychain Access as .p12, base64-encoded (`base64 -i cert.p12 \| pbcopy`) |
+| `MAC_CERT_PASSWORD` | The password you set when exporting the .p12 |
+| `MAC_SIGN_IDENTITY` | The certificate name, e.g. `Developer ID Application: Your Name (TEAMID)` |
+| `APPLE_ID` | The Apple ID email of your developer account |
+| `APPLE_APP_PASSWORD` | An app-specific password from [account.apple.com](https://account.apple.com) → Sign-In and Security |
+| `APPLE_TEAM_ID` | Your 10-character Team ID from [developer.apple.com/account](https://developer.apple.com/account) |
+
+## Develop
+
+    npm install
+    npm start          # build app/ from src/app.html and launch
+    npm run package    # local test packages in release/ (releases are built by GitHub Actions)
+
+- `src/app.html` — the whole app (UI + logic). Edit this, not `app/`.
+- `build.js` — writes `app/index.html` (offline desktop build with local fonts and libraries) and `dist/pxlbuilder-web.html` (hosted version).
+- `src/stage-core.js` — Stage engine (streaming OBJ parser, weld, simplify, export). Runs in a Web Worker; also loads in Node for tests.
+- `main.js`, `preload.js` — Electron window, native menus, open/save dialogs, streaming of large OBJ files, update check.
+- `.github/workflows/release.yml` — builds, signs and publishes releases.
+
+You can also launch the app with an `.obj` path (or use Open With) to load it straight into Stage.
+
+## Keyboard
+
+| | |
+|---|---|
+| ⌘/Ctrl O · S · E | Open · Save project · Export CSV |
+| ⌘/Ctrl Z · ⇧⌘Z / Ctrl Y | Undo · Redo |
+| ⌘/Ctrl D · Alt-drag | Duplicate |
+| R · ⇧R | Rotate selection ±90° |
+| ⌘/Ctrl I | Import Vectorworks OBJ into Stage |
+| ⌘/Ctrl ⇧1 · ⇧2 | Stage · DMX Screens |
+| ⌘/Ctrl 1 · 2 · 3 | Raster · 3D · Patch table (DMX) |
+| ⌘/Ctrl 0 | Fit view |
+| Arrows · ⇧ Arrows | Nudge 1 px · 10 px |
+
+Fonts: Archivo and JetBrains Mono, SIL Open Font License (see `app/fonts`).

@@ -1,0 +1,85 @@
+name: Release
+
+# Push a tag like v1.2.0 (matching package.json) to build, sign and publish a release.
+# Run it by hand from the Actions tab to get test builds without publishing.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-14
+    env:
+      HAS_CERT: ${{ secrets.MAC_CERT_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node build.js
+
+      - name: Import Developer ID certificate
+        if: env.HAS_CERT == 'true'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MAC_CERT_P12 }}
+          p12-password: ${{ secrets.MAC_CERT_PASSWORD }}
+
+      - name: Package (signed and notarised when the Apple secrets are set)
+        env:
+          MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: node package.js darwin-arm64 darwin-x64
+
+      - name: Ad-hoc sign (no Apple account yet)
+        if: env.HAS_CERT != 'true'
+        run: |
+          for a in arm64 x64; do
+            codesign --force --deep --sign - "release/PXLBuilder-darwin-$a/PXLBuilder.app"
+            codesign --verify --deep --strict "release/PXLBuilder-darwin-$a/PXLBuilder.app"
+          done
+
+      - name: Zip
+        run: |
+          V=$(node -p "require('./package.json').version")
+          ditto -c -k --sequesterRsrc --keepParent release/PXLBuilder-darwin-arm64/PXLBuilder.app "PXLBuilder-$V-mac-apple-silicon.zip"
+          ditto -c -k --sequesterRsrc --keepParent release/PXLBuilder-darwin-x64/PXLBuilder.app "PXLBuilder-$V-mac-intel.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: 'PXLBuilder-*.zip' }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node build.js
+      - run: node package.js win32-x64
+      - name: Zip
+        shell: pwsh
+        run: |
+          $v = node -p "require('./package.json').version"
+          Compress-Archive -Path release/PXLBuilder-win32-x64/* -DestinationPath "PXLBuilder-$v-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: 'PXLBuilder-*.zip' }
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.zip --repo "$GITHUB_REPOSITORY" --title "PXLBuilder ${GITHUB_REF_NAME#v}" \
+            --notes "Download the zip for your computer: Mac Apple Silicon (M1–M4), Mac Intel, or Windows. PXLBuilder checks for new versions when it starts."
