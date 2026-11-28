@@ -7,7 +7,7 @@ disguise prep tools by PXLBOX.
   and protects thin parts (drapes, panels) that simplification would otherwise erase.
   Removes stacked duplicate faces (they flicker in disguise); optionally keeps only one side of double-sided faces.
 - **Screens** — import one or more Vectorworks OBJs; each file gets its own raster and UV map, and *Export all files*
-  writes every file into its own folder. In each file, find the LED walls and projection surfaces (cabinets merged into one screen each),
+  writes every file into its own folder. *Show all files* in the 3D view draws every file's screens together. In each file, find the LED walls and projection surfaces (cabinets merged into one screen each),
   rebuild each as a clean quad (or keep its front faces), and UV map it into a shared raster at its native resolution
   (size ÷ pixel pitch). Adjust each screen's raster area in the UV editor (move, resize, rotate 90°, flip), check it on the
   3D view with a test pattern, and export per-screen or combined OBJs with UVs, plus the raster test pattern (.png) and a layout sheet (.csv).

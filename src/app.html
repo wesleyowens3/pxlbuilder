@@ -103,6 +103,7 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0}
 .hint{position:absolute;left:12px;bottom:9px;right:12px;font-family:var(--mono);font-size:10.5px;color:#7d838c;pointer-events:none}
 .zoom{position:absolute;right:12px;top:12px;display:flex;gap:4px}
 .zoom button{border-color:#4a4b57;color:#ecebe8;background:#1b1c24}
+.zoom .zchk{color:#ecebe8;font-size:12px;background:#1b1c24;border:1px solid #4a4b57;padding:2px 8px}
 .zoom button:hover:not(:disabled){background:#ecebe8;color:#1b1c24;border-color:#ecebe8}
 .issues{padding:10px 0;font-family:var(--mono);font-size:12px;max-height:150px;overflow:auto}
 .issues div{padding:2px 0}
@@ -382,7 +383,7 @@ tr.gap td{color:var(--mute)} tr.dup td{color:var(--bad)}
     </div>
     <div id="scPaneThree" hidden>
       <div class="stage" id="scStage3d"><div class="hint">drag orbit · right-drag pan · scroll zoom · the test pattern shows how disguise will map the raster</div>
-        <div class="zoom"><button class="sm" id="scFit3d">Fit</button></div></div>
+        <div class="zoom"><label class="chk zchk"><input type="checkbox" id="scAll3d"> Show all files</label><button class="sm" id="scFit3d">Fit</button></div></div>
     </div>
     <div class="issues" id="scIssues"></div>
   </main>
@@ -1384,7 +1385,7 @@ function scOnDetected(d){
   if(fresh.length===SC.list.length) scAutoLayout(); else if(fresh.length) scAutoLayout(fresh);
   if(!SC.list.find(s=>s.key===SC.sel)) SC.sel=SC.list[0]?.key||null;
   const msg=SC.list.length?`Found ${SC.list.length} screen${SC.list.length>1?'s':''} in ${d.ms} ms.`:'No screens found. Try a larger max depth or smaller min size, or check the classes.';
-  scSrc().status=msg; scSave(); if(SC.bg) return;
+  scSrc().status=msg; scSave(); if(SC.bg){ if(scPrefs().all3d) setTimeout(()=>scBuild3d(true)); return; }
   $('scStatus').textContent=msg; SC.patDirty=true; SC.texDirty=true; scRenderAll(); scFit2d(); scBuild3d(true);
 }
 
@@ -1523,7 +1524,7 @@ function scChanged(){ SC.patDirty=true; SC.texDirty=true; scSave(); scRenderAll(
 function scSyncControls(){ const o=scOpts();
   $('scUnits').value=o.units; $('scUp').value=o.up; $('scDepth').value=o.maxDepth; $('scMin').value=o.minSize; $('scGap').value=o.gap; $('scHoriz').checked=!!o.horizontal;
   const P=scPrefs(); $('scRW').value=o.raster.w; $('scRH').value=o.raster.h; $('scPitch').value=o.pitch; $('scSnap').value=String(P.snap); $('scFit').checked=!!P.fit;
-  $('scOffset').value=P.offset; $('scSplit').value=P.split; $('scFlipV').checked=!!P.flipV; $('scPng').checked=!!P.png; $('scCsv').checked=!!P.csv;
+  $('scOffset').value=P.offset; $('scAll3d').checked=!!P.all3d; $('scSplit').value=P.split; $('scFlipV').checked=!!P.flipV; $('scPng').checked=!!P.png; $('scCsv').checked=!!P.csv;
   const src=scSrc(); $('scCur').textContent=src?src.file.name:'No file selected'; $('scCurMeta').textContent=src?src.meta||'':''; }
 function scRenderClasses(){
   const o=scOpts(), cl=SC.summary?.classes||[];
@@ -1665,28 +1666,41 @@ function scInit3(){
   new ResizeObserver(scResize3).observe(host);
 }
 function scResize3(){ const T=SC.three; if(!T) return; const b=T.host.getBoundingClientRect(); if(!b.width) return; T.r.setSize(b.width,b.height); T.cam.aspect=b.width/b.height; T.cam.updateProjectionMatrix(); T.dirty=true; }
+// 3D: the current file, or every file at once (each with its own raster's test pattern)
 function scBuild3d(refit){
   const T=SC.three; if(!T||SC.bg) return;
-  while(T.grp.children.length){ const c=T.grp.children.pop(); c.geometry?.dispose(); if(c.material&&c.material!==T.mat&&c.material!==T.back&&c.material!==T.ghost) c.material.dispose(); }
-  if(!T.tex||SC.texDirty){ const pat=scPattern(); if(T.tex) T.tex.dispose(); T.tex=new THREE.CanvasTexture(pat); T.tex.anisotropy=4; T.tex.encoding=THREE.sRGBEncoding; SC.texDirty=false;
-    T.mat?.dispose(); T.mat=new THREE.MeshBasicMaterial({map:T.tex,side:THREE.FrontSide}); }
+  while(T.grp.children.length){ const c=T.grp.children.pop(); c.geometry?.dispose(); }
+  (T.mats||[]).forEach(m=>{ m.map?.dispose(); m.dispose(); }); T.mats=[];
   T.back=T.back||new THREE.MeshBasicMaterial({color:0x2b2c37,side:THREE.BackSide});
   T.ghost=T.ghost||new THREE.MeshLambertMaterial({color:0x8b8d99,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:8});
-  for(const s of SC.list){
-    const og=new THREE.BufferGeometry(); og.setAttribute('position',new THREE.BufferAttribute(s.positions,3)); og.setIndex(new THREE.BufferAttribute(s.indices,1)); og.computeVertexNormals();
-    T.grp.add(new THREE.Mesh(og,T.ghost));
-    const it=scItem(s); if(!it.on||it.x==null) continue;
-    const G=scGeometry(s,false); if(!G.idx.length) continue;
-    const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.BufferAttribute(G.pos,3)); geo.setAttribute('uv',new THREE.BufferAttribute(G.uv,2)); geo.setIndex(new THREE.BufferAttribute(G.idx,1)); geo.computeVertexNormals();
-    const m1=new THREE.Mesh(geo,T.mat); m1.renderOrder=2; T.grp.add(m1);
-    const m2=new THREE.Mesh(geo,T.back); m2.renderOrder=2; T.grp.add(m2);
+  T.ghostDim=T.ghostDim||new THREE.MeshLambertMaterial({color:0x8b8d99,transparent:true,opacity:.12,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:8});
+  const all=!!scPrefs().all3d, srcs=all?SC.srcs.filter(x=>x.list.length):(scSrc()?[scSrc()]:[]);
+  for(const src of srcs){
+    const current=src.id===SC.cur;
+    const build=()=>{
+      // the current file uses the editor's pattern; other files draw their own at preview size
+      let pat; if(current) pat=scPattern(); else { const R=scOpts().raster, k=Math.min(1,2048/Math.max(R.w,R.h)); pat=document.createElement('canvas'); pat.width=Math.max(1,Math.round(R.w*k)); pat.height=Math.max(1,Math.round(R.h*k)); scDrawPattern(pat.getContext('2d'),k); }
+      const tex=new THREE.CanvasTexture(pat); tex.anisotropy=4; tex.encoding=THREE.sRGBEncoding;
+      const mat=new THREE.MeshBasicMaterial({map:tex,side:THREE.FrontSide,transparent:!current,opacity:current?1:.85}); T.mats.push(mat);
+      for(const s of SC.list){
+        const og=new THREE.BufferGeometry(); og.setAttribute('position',new THREE.BufferAttribute(s.positions,3)); og.setIndex(new THREE.BufferAttribute(s.indices,1)); og.computeVertexNormals();
+        T.grp.add(new THREE.Mesh(og,current?T.ghost:T.ghostDim));
+        const it=scItem(s); if(!it.on||it.x==null) continue;
+        const G=scGeometry(s,false); if(!G.idx.length) continue;
+        const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.BufferAttribute(G.pos,3)); geo.setAttribute('uv',new THREE.BufferAttribute(G.uv,2)); geo.setIndex(new THREE.BufferAttribute(G.idx,1)); geo.computeVertexNormals();
+        const m1=new THREE.Mesh(geo,mat); m1.renderOrder=current?3:2; T.grp.add(m1);
+        const m2=new THREE.Mesh(geo,T.back); m2.renderOrder=2; T.grp.add(m2);
+      }
+    };
+    if(current) build(); else { const bg=SC.bg; scWith(src,build); SC.bg=bg; }
   }
-  T.dirty=true; if(refit) scFit3d();
+  SC.texDirty=false; T.dirty=true; if(refit) scFit3d();
 }
 function scFit3d(){ const T=SC.three; if(!T) return; const box=new THREE.Box3().setFromObject(T.grp); if(box.isEmpty()) return;
   const c=box.getCenter(new THREE.Vector3()), sz=box.getSize(new THREE.Vector3()).length();
   T.ctl.target.copy(c); T.cam.position.set(c.x,c.y+sz*.15,c.z+sz*1.1); T.cam.near=sz/300; T.cam.far=sz*30; T.cam.updateProjectionMatrix(); T.grid.position.y=Math.min(0,box.min.y); T.fitted=true; T.dirty=true; }
 $('scFit3d').onclick=scFit3d;
+$('scAll3d').addEventListener('change',e=>{ scPrefs().all3d=e.target.checked; scSave(); scBuild3d(true); });
 
 /* ================= screens: export ================= */
 function scObj(list,o,P){
