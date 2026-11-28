@@ -143,6 +143,9 @@ tr.gap td{color:var(--mute)} tr.dup td{color:var(--bad)}
 .vbar .sp{flex:1}
 .sbusy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(27,28,36,.6);color:#fff;font-family:var(--mono);font-size:13px}
 @media (prefers-reduced-motion:reduce){.prog i{transition:none}}
+.ctable tbody tr[data-sckey]{cursor:pointer}
+.ctable tr.scsel td{background:var(--field)}
+#scClasses{display:flex;flex-direction:column;gap:6px}
 /* desktop shell */
 .is-desktop body{padding-top:18px}
 .is-mac header{-webkit-app-region:drag;padding-top:40px}
@@ -151,7 +154,7 @@ tr.gap td{color:var(--mute)} tr.dup td{color:var(--bad)}
 
 <header>
   <div class="lockup"><span class="cube">__CUBE__</span><h1 class="wm" aria-label="PXLBuilder">__WORDMARK__</h1></div>
-  <nav class="modules" role="tablist" aria-label="Modules"><button role="tab" data-mod="stage" aria-selected="false">Stage</button><button role="tab" data-mod="dmx" aria-selected="true">DMX Screens</button></nav>
+  <nav class="modules" role="tablist" aria-label="Modules"><button role="tab" data-mod="stage" aria-selected="false">Stage</button><button role="tab" data-mod="screens" aria-selected="false">Screens</button><button role="tab" data-mod="dmx" aria-selected="true">DMX Screens</button></nav>
   <div class="band-meta"><p class="tag">disguise prep tools</p><b id="docTitle">Untitled</b><span id="docMeta"></span></div>
 </header>
 
@@ -301,6 +304,86 @@ tr.gap td{color:var(--mute)} tr.dup td{color:var(--bad)}
   </main>
 </div>
 </section>
+<section id="mod-screens" hidden>
+<div class="wrap">
+  <aside class="panel">
+    <div class="sec">
+      <div class="lbl">Source model</div>
+      <div class="drop" id="scDrop">Drop a Vectorworks .obj with your screens</div>
+      <div class="row"><label class="file">Open OBJ…<input type="file" id="scFile" accept=".obj"></label></div>
+      <div class="src" id="scSrc">No model loaded</div>
+      <div class="prog" id="scProg" hidden><i id="scBar"></i></div>
+      <div class="note" id="scStatus"></div>
+    </div>
+    <div class="sec">
+      <div class="lbl">Units &amp; orientation</div>
+      <div class="row">
+        <label>Source units<select id="scUnits"><option value="mm">Millimetres</option><option value="cm">Centimetres</option><option value="m">Metres</option><option value="in">Inches</option><option value="ft">Feet</option></select></label>
+        <label>Up axis<select id="scUp"><option value="z">Z up (Vectorworks)</option><option value="y">Y up</option></select></label>
+      </div>
+      <div class="note">Screens export in metres with Y up, on the same origin as the Stage export, so they line up in disguise.</div>
+    </div>
+    <div class="sec">
+      <div class="lbl">Find screens</div>
+      <div class="row">
+        <label>Max depth (mm)<input type="number" id="scDepth" min="1" step="10"></label>
+        <label>Min size (mm)<input type="number" id="scMin" min="1" step="50"></label>
+      </div>
+      <div class="row"><label>Merge cabinets within (mm)<input type="number" id="scGap" min="0" step="5"></label></div>
+      <label class="chk"><input type="checkbox" id="scHoriz"> Include floors and ceilings</label>
+      <div class="lbl" style="margin-top:2px">Classes</div>
+      <div id="scClasses" class="note">Load a model to choose classes.</div>
+    </div>
+    <div class="sec">
+      <div class="lbl">Raster</div>
+      <div class="row">
+        <label>Width (px)<input type="number" id="scRW" min="16" max="16384"></label>
+        <label>Height (px)<input type="number" id="scRH" min="16" max="16384"></label>
+      </div>
+      <div class="row">
+        <label>Pixel pitch (mm)<input type="number" id="scPitch" min="0.5" step="0.1"></label>
+        <label>Snap<select id="scSnap"><option value="1">1 px</option><option value="8">8 px</option><option value="16">16 px</option><option value="32">32 px</option><option value="64">64 px</option></select></label>
+      </div>
+      <label class="chk"><input type="checkbox" id="scFit"> Scale down to fit when packing</label>
+      <div class="row"><button id="scAuto">Auto-layout</button></div>
+      <div class="note">Auto-layout packs every screen at its native resolution (size ÷ pitch), left to right.</div>
+    </div>
+    <div class="sec">
+      <div class="lbl">Export</div>
+      <div class="row">
+        <label>Files<select id="scSplit"><option value="screen">One OBJ per screen</option><option value="single">All screens in one OBJ</option></select></label>
+      </div>
+      <label class="chk"><input type="checkbox" id="scFlipV"> Flip V in exported UVs</label>
+      <label class="chk"><input type="checkbox" id="scPng"> Raster test pattern (.png)</label>
+      <label class="chk"><input type="checkbox" id="scCsv"> Layout sheet (.csv)</label>
+      <div class="row"><button class="primary" id="scExport" disabled>Export screens</button><button id="scExportSel" disabled>Selected only</button></div>
+      <div class="note" id="scExportNote"></div>
+    </div>
+  </aside>
+
+  <main class="panel">
+    <div class="stats" id="scStats"></div>
+    <div class="ctable"><table><thead><tr><th class="l"><button class="sm" id="scAll" title="Include every screen">All</button> <button class="sm" id="scNone" title="Include no screens">None</button></th><th class="l">Screen</th><th>Size (m)</th><th>Cabinets</th><th>Native px</th><th class="l">On raster</th><th class="l">Geometry</th></tr></thead><tbody id="scRows"><tr><td colspan="7" class="l empty">Open a Vectorworks OBJ to find its screens.</td></tr></tbody></table></div>
+    <div class="tabs" role="tablist">
+      <button class="sctab tab" role="tab" data-sctab="uv" aria-selected="true">UV map</button>
+      <button class="sctab tab" role="tab" data-sctab="three" aria-selected="false">3D</button>
+      <span class="sp"></span>
+    </div>
+    <div id="scPaneUv">
+      <div class="stage" id="scStage2d"><canvas id="scCanvas" tabindex="0" aria-label="UV map editor"></canvas>
+        <div class="zoom"><button class="sm" id="scZOut" aria-label="Zoom out">−</button><button class="sm" id="scZIn" aria-label="Zoom in">+</button><button class="sm" id="scZFit">Fit</button></div>
+        <div class="hint">drag a screen: move · corners: resize · R: rotate 90° · space/right-drag or two-finger scroll: pan · wheel or pinch: zoom</div></div>
+    </div>
+    <div id="scPaneThree" hidden>
+      <div class="stage" id="scStage3d"><div class="hint">drag orbit · right-drag pan · scroll zoom · the test pattern shows how disguise will map the raster</div>
+        <div class="zoom"><button class="sm" id="scFit3d">Fit</button></div></div>
+    </div>
+    <div class="issues" id="scIssues"></div>
+  </main>
+
+  <aside class="panel insp" id="scInsp"></aside>
+</div>
+</section>
 <div id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
@@ -340,8 +423,9 @@ function commit(){
   undoStack.push(lastSnap); if(undoStack.length>150) undoStack.shift(); redoStack=[];
   lastSnap=snap; save(); refresh();
 }
-function undo(){ if(!undoStack.length) return; redoStack.push(lastSnap); lastSnap=undoStack.pop(); S=JSON.parse(lastSnap); afterHistory(); toast('Undo'); }
-function redo(){ if(!redoStack.length) return; undoStack.push(lastSnap); lastSnap=redoStack.pop(); S=JSON.parse(lastSnap); afterHistory(); toast('Redo'); }
+function keepModules(){ const k={stage:S.stage,screens:S.screens}; return ()=>{ if(k.stage) S.stage=k.stage; if(k.screens) S.screens=k.screens; lastSnap=JSON.stringify(S); }; }
+function undo(){ if(typeof MOD!=='undefined'&&MOD!=='dmx') return; if(!undoStack.length) return; const back=keepModules(); redoStack.push(lastSnap); S=JSON.parse(undoStack.pop()); back(); afterHistory(); toast('Undo'); }
+function redo(){ if(typeof MOD!=='undefined'&&MOD!=='dmx') return; if(!redoStack.length) return; const back=keepModules(); undoStack.push(lastSnap); S=JSON.parse(redoStack.pop()); back(); afterHistory(); toast('Redo'); }
 function afterHistory(){ sel=sel.filter(id=>S.fixtures.some(f=>f.id===id)); if(editType&&!S.types.some(t=>t.id===editType)) editType=null; save(); syncControls(); refresh(); }
 const T = id => S.types.find(t=>t.id===id);
 const F = id => S.fixtures.find(f=>f.id===id);
@@ -997,6 +1081,7 @@ async function download(name,data){
 function validProject(p){ return p&&p.raster&&Array.isArray(p.types)&&Array.isArray(p.fixtures); }
 async function handleFiles(files){
   for(const f of files){
+    if(/\.obj$/i.test(f.name)&&MOD==='screens'){ screensLoad(f); continue; }
     if(/\.obj$/i.test(f.name)&&(MOD==='stage'||f.size>40e6)){ stageLoad(f); continue; }
     const txt=/\.gdtf$/i.test(f.name)?'':await f.text();
     try{
@@ -1029,8 +1114,9 @@ function toast(t){ const el=$('toast'); el.textContent=t; el.classList.add('on')
 let MOD='dmx';
 function setModule(m){
   MOD=m; document.querySelectorAll('.modules button').forEach(b=>b.setAttribute('aria-selected',b.dataset.mod===m));
-  $('mod-dmx').hidden=m!=='dmx'; $('mod-stage').hidden=m!=='stage';
-  if(m==='dmx'){ size2d(); draw2d(); } else { initS3(); resizeS3(); }
+  $('mod-dmx').hidden=m!=='dmx'; $('mod-stage').hidden=m!=='stage'; $('mod-screens').hidden=m!=='screens';
+  if(m==='dmx'){ size2d(); draw2d(); } else if(m==='stage'){ initS3(); resizeS3(); }
+  else { scInit3(); if(SC.tab==='uv'){ const fresh=SC.W===0; scSize2d(); fresh?scFit2d():scDraw2d(); } else { scResize3(); } }
   try{ localStorage.setItem('pxlbuilder:mod',m); }catch(e){}
 }
 document.querySelectorAll('.modules button').forEach(b=>b.onclick=()=>setModule(b.dataset.mod));
@@ -1180,12 +1266,408 @@ function fitS3(){ if(!S3) return; const box=new THREE.Box3().setFromObject(S3.gr
 $('sFit').onclick=fitS3; $('sWire').onchange=()=>buildS3(false);
 const sDrop=$('sDrop');
 
+/* ================= screens: state ================= */
+const SC={worker:null,file:null,summary:null,list:[],sel:null,tab:'uv',view:{s:1,ox:0,oy:0},W:0,H:0,pat:null,patK:1,patDirty:true,drag:null,hover:null,three:null,texDirty:true};
+function scOpts(){
+  if(!S.screens) S.screens={units:'mm',up:'z',maxDepth:400,minSize:300,gap:50,horizontal:false,classes:null,raster:{w:3840,h:2160},pitch:3.9,snap:1,fit:true,split:'screen',flipV:false,png:true,csv:true,items:{}};
+  return S.screens;
+}
+const scSave=()=>{ lastSnap=JSON.stringify(S); save(); };
+const scOn=()=>SC.list.filter(s=>scItem(s).on);
+function scItem(s){
+  const o=scOpts(); let it=o.items[s.key];
+  if(!it){ it=o.items[s.key]={name:'',on:true,mode:'quad',flip:false,rot:0,flipH:false,flipV:false,pitch:0,x:null,y:null,w:null,h:null,lock:true}; }
+  return it;
+}
+function scName(s){ const it=scItem(s); return it.name||`${s.cls} ${SC.list.indexOf(s)+1}`; }
+const scPitch=it=>it.pitch>0?it.pitch:scOpts().pitch;
+// screen frame after the "flip facing" option: n towards the audience, r to the right, u up
+function scFrame(s){ const it=scItem(s);
+  if(!it.flip) return {n:s.n,r:s.r,u:s.u,x0:s.rect[0],x1:s.rect[1],y0:s.rect[2],y1:s.rect[3],front:s.front,depth:s.depth};
+  return {n:s.n.map(v=>-v),r:s.r.map(v=>-v),u:s.u,x0:-s.rect[1],x1:-s.rect[0],y0:s.rect[2],y1:s.rect[3],front:-(s.front-s.depth),depth:s.depth}; }
+function scNative(s){ const p=scPitch(scItem(s)); return [Math.max(1,Math.round(s.w*1000/p)),Math.max(1,Math.round(s.h*1000/p))]; }
+function scFootNative(s){ const [w,h]=scNative(s); return scItem(s).rot%180?[h,w]:[w,h]; }
+// physical point on the screen (sN 0 = left, 1 = right; tN 0 = bottom, 1 = top, seen from the front) -> raster pixel
+function scMap(it,sN,tN){
+  if(it.flipH) sN=1-sN; if(it.flipV) tN=1-tN;
+  const {x,y,w,h}=it;
+  switch(((it.rot%360)+360)%360){
+    case 90: return [x+tN*w, y+sN*h];
+    case 180: return [x+(1-sN)*w, y+tN*h];
+    case 270: return [x+(1-tN)*w, y+(1-sN)*h];
+    default: return [x+sN*w, y+(1-tN)*h];
+  }
+}
+function scUV(it,sN,tN,flipV){ const o=scOpts(), [px,py]=scMap(it,sN,tN); const v=1-py/o.raster.h; return [px/o.raster.w, flipV?1-v:v]; }
+
+/* ================= screens: worker ================= */
+function scWorker(){
+  if(SC.worker) return SC.worker;
+  const w=new Worker(URL.createObjectURL(new Blob([STAGE_WORKER_SRC],{type:'text/javascript'})));
+  w.onmessage=e=>{ const d=e.data;
+    if(d.type==='progress'){ scProgress(d.pct,`${d.stage==='read'?'Reading':'Analysing'}… ${Math.round((d.pct||0)*100)}%`); }
+    else if(d.type==='loaded'){ SC.summary=d.summary; const o=scOpts(); o.units=d.summary.guessUnits;
+      // models with a video class: look there first; other classes stay one click away
+      const vid=d.summary.classes.filter(c=>/video|led|screen|projection|imag|display/i.test(c.name)).map(c=>c.name);
+      const names=d.summary.classes.map(c=>c.name); if(!o.classes||!o.classes.every(n=>names.includes(n))) o.classes=vid.length&&vid.length<names.length?vid:null;
+      scSyncControls(); scRenderClasses(); scSave();
+      $('scSrc').textContent=`${d.name} · ${fmtB(d.size)} · ${fmtN(d.summary.triangles)} triangles · ${d.summary.objects.toLocaleString()} objects`; scDetect(); }
+    else if(d.type==='detected'){ scProgress(null); scOnDetected(d); }
+    else if(d.type==='error'){ scProgress(null); $('scStatus').textContent='Error: '+d.message; toast(d.message); }
+  };
+  w.onerror=e=>{ scProgress(null); $('scStatus').textContent='The screen finder stopped: '+(e.message||'unknown error'); };
+  return SC.worker=w;
+}
+function scProgress(p,label){ $('scProg').hidden=p==null; if(p!=null){ $('scBar').style.width=Math.round(p*100)+'%'; $('scStatus').textContent=label; } }
+function scBegin(name,size){ if(MOD!=='screens') setModule('screens'); SC.file={name,size}; SC.summary=null; SC.list=[]; SC.sel=null; $('scSrc').textContent=`${name} · ${fmtB(size)}`; scProgress(0,'Reading… 0%'); scRenderAll(); }
+function screensLoad(file){ scBegin(file.name,file.size); scWorker().postMessage({type:'load',file}); }
+function scStreamBegin(n,s){ scBegin(n,s); scWorker().postMessage({type:'begin',name:n,size:s}); }
+function scStreamChunk(b){ const u=b instanceof Uint8Array?b:new Uint8Array(b); scWorker().postMessage({type:'chunk',bytes:u},[u.buffer]); }
+function scStreamEnd(){ scWorker().postMessage({type:'end'}); }
+function scDetect(){
+  if(!SC.summary) return; const o=scOpts(); scProgress(.5,'Finding screens…');
+  scWorker().postMessage({type:'detect',opts:{units:o.units,up:o.up,maxDepthMm:o.maxDepth,minSizeMm:o.minSize,mergeGapMm:o.gap,horizontal:o.horizontal,classes:o.classes}});
+}
+function scOnDetected(d){
+  SC.list=d.screens; const o=scOpts();
+  const fresh=SC.list.filter(s=>{ const it=scItem(s); return it.x==null; });
+  if(fresh.length===SC.list.length) scAutoLayout(); else if(fresh.length) scAutoLayout(fresh);
+  if(!SC.list.find(s=>s.key===SC.sel)) SC.sel=SC.list[0]?.key||null;
+  $('scStatus').textContent=SC.list.length?`Found ${SC.list.length} screen${SC.list.length>1?'s':''} in ${d.ms} ms.`:'No screens found. Try a larger max depth or smaller min size, or check the classes.';
+  scSave(); SC.patDirty=true; SC.texDirty=true; scRenderAll(); scFit2d(); scBuild3d(true);
+}
+
+/* ================= screens: layout ================= */
+function scAutoLayout(only){
+  const o=scOpts(), R=o.raster, list=(only||SC.list).filter(s=>scItem(s).on||only);
+  const pack=k=>{ // shelf packing, tallest first; returns placements or null if it does not fit
+    const items=list.map(s=>{ const [w,h]=scFootNative(s); return {s,w:Math.max(1,Math.round(w*k)),h:Math.max(1,Math.round(h*k))}; }).sort((a,b)=>b.h-a.h);
+    let x=0,y=0,row=0; const used=only?SC.list.filter(s=>!only.includes(s)&&scItem(s).on&&scItem(s).x!=null).map(s=>scItem(s)):[];
+    if(used.length){ y=Math.max(...used.map(it=>it.y+it.h)); }
+    const out=[];
+    for(const it of items){ if(x+it.w>R.w&&x>0){ y+=row; x=0; row=0; } if(x+it.w>R.w||y+it.h>R.h) return null; out.push([it,x,y]); x+=it.w; row=Math.max(row,it.h); }
+    return out; };
+  let res=pack(1), k=1;
+  if(!res&&o.fit){ let lo=0.01,hi=1; for(let i=0;i<20;i++){ const mid=(lo+hi)/2; if(pack(mid)) lo=mid; else hi=mid; } k=lo; res=pack(k); }
+  if(!res){ res=pack(1)||[]; if(!res.length){ // place in a row even if it overflows; the warnings will say so
+      let x=0; res=list.map(s=>{ const [w,h]=scFootNative(s); const r=[{s,w,h},x,0]; x+=w; return r; }); } }
+  res.forEach(([p,x,y])=>Object.assign(scItem(p.s),{x,y,w:p.w,h:p.h}));
+  SC.patDirty=true; SC.texDirty=true; return k;
+}
+
+/* ================= screens: test pattern ================= */
+const SC_COLORS=['#5b55ff','#00a88a','#e0702b','#c2367a','#2d8fd8','#8f9a1f','#9b4ddb','#d4a017'];
+function scColor(s){ return SC_COLORS[SC.list.indexOf(s)%SC_COLORS.length]; }
+function scDrawPattern(ctx,k){
+  const o=scOpts(), R=o.raster;
+  ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#101116'; ctx.fillRect(0,0,R.w*k,R.h*k);
+  ctx.strokeStyle='rgba(255,255,255,.06)'; ctx.lineWidth=1;
+  for(let x=0;x<=R.w;x+=120){ ctx.beginPath(); ctx.moveTo(x*k+.5,0); ctx.lineTo(x*k+.5,R.h*k); ctx.stroke(); }
+  for(let y=0;y<=R.h;y+=120){ ctx.beginPath(); ctx.moveTo(0,y*k+.5); ctx.lineTo(R.w*k,y*k+.5); ctx.stroke(); }
+  for(const s of SC.list){ const it=scItem(s); if(!it.on||it.x==null) continue;
+    const [LW,LH]=scNative(s), col=scColor(s);
+    // local frame: lx right, ly down on the physical screen, mapped through the same transform as the UVs
+    const M=(lx,ly)=>{ const [px,py]=scMap(it,lx/LW,1-ly/LH); return [px*k,py*k]; };
+    const O=M(0,0), X=M(LW,0), Y=M(0,LH);
+    ctx.save(); ctx.setTransform((X[0]-O[0])/LW,(X[1]-O[1])/LW,(Y[0]-O[0])/LH,(Y[1]-O[1])/LH,O[0],O[1]);
+    ctx.fillStyle=col; ctx.globalAlpha=.32; ctx.fillRect(0,0,LW,LH); ctx.globalAlpha=1;
+    const cell=Math.max(8,Math.round(Math.min(LW,LH)/8));
+    ctx.fillStyle='rgba(255,255,255,.07)';
+    for(let gy=0;gy*cell<LH;gy++) for(let gx=0;gx*cell<LW;gx++) if((gx+gy)%2) ctx.fillRect(gx*cell,gy*cell,Math.min(cell,LW-gx*cell),Math.min(cell,LH-gy*cell));
+    ctx.strokeStyle='rgba(255,255,255,.35)'; ctx.lineWidth=Math.max(1,Math.min(LW,LH)/300);
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(LW,LH); ctx.moveTo(LW,0); ctx.lineTo(0,LH); ctx.stroke();
+    ctx.strokeStyle=col; ctx.lineWidth=Math.max(2,Math.min(LW,LH)/80); ctx.strokeRect(ctx.lineWidth/2,ctx.lineWidth/2,LW-ctx.lineWidth,LH-ctx.lineWidth);
+    const fs=Math.max(8,Math.min(LH*0.13,LW*0.09)); ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.font=`700 ${fs}px "Archivo Variable", Archivo, Arial, sans-serif`; ctx.fillText(scName(s),LW/2,LH/2-fs*.55);
+    ctx.font=`500 ${fs*.5}px "JetBrains Mono Variable", "JetBrains Mono", monospace`; ctx.fillStyle='rgba(255,255,255,.85)';
+    ctx.fillText(`${LW} × ${LH} px · ${s.w.toFixed(2)} × ${s.h.toFixed(2)} m`,LW/2,LH/2+fs*.45);
+    ctx.font=`700 ${fs*.55}px "Archivo Variable", Archivo, Arial, sans-serif`; ctx.fillStyle='#fff';
+    ctx.textBaseline='top'; ctx.fillText('▲ TOP',LW/2,fs*.35);
+    ctx.textBaseline='middle'; ctx.textAlign='left'; ctx.fillText('L',fs*.35,LH/2); ctx.textAlign='right'; ctx.fillText('R',LW-fs*.35,LH/2);
+    ctx.restore();
+  }
+}
+function scPattern(){ // preview-resolution pattern, shared by the UV editor and the 3D view
+  const o=scOpts(), R=o.raster, k=Math.min(1,4096/Math.max(R.w,R.h));
+  if(!SC.pat){ SC.pat=document.createElement('canvas'); }
+  if(SC.patDirty||SC.patK!==k||SC.pat.width!==Math.round(R.w*k)){ SC.pat.width=Math.max(1,Math.round(R.w*k)); SC.pat.height=Math.max(1,Math.round(R.h*k)); SC.patK=k; scDrawPattern(SC.pat.getContext('2d'),k); SC.patDirty=false; SC.texDirty=true; }
+  return SC.pat;
+}
+
+/* ================= screens: UV editor ================= */
+const scC=$('scCanvas'), scG=scC.getContext('2d');
+function scSize2d(){ const r=scC.getBoundingClientRect(), d=devicePixelRatio||1; SC.W=r.width; SC.H=r.height; scC.width=Math.max(1,r.width*d); scC.height=Math.max(1,r.height*d); scG.setTransform(d,0,0,d,0,0); }
+const scSx=x=>SC.view.ox+x*SC.view.s, scSy=y=>SC.view.oy+y*SC.view.s, scWx=x=>(x-SC.view.ox)/SC.view.s, scWy=y=>(y-SC.view.oy)/SC.view.s;
+function scFit2d(){ scSize2d(); const R=scOpts().raster, m=36; SC.view.s=Math.min((SC.W-m*2)/R.w,(SC.H-m*2)/R.h); SC.view.ox=(SC.W-R.w*SC.view.s)/2; SC.view.oy=(SC.H-R.h*SC.view.s)/2; scDraw2d(); }
+function scZoomAt(k,mx,my){ const v=SC.view; v.ox=mx-(mx-v.ox)*k; v.oy=my-(my-v.oy)*k; v.s*=k; scDraw2d(); }
+let scRaf=0; function scDraw2dSoon(){ if(!scRaf) scRaf=requestAnimationFrame(()=>{ scRaf=0; scDraw2d(); }); }
+function scDraw2d(){
+  if(MOD!=='screens'||SC.tab!=='uv') return; if(scC.width<2) scSize2d();
+  const g=scG, R=scOpts().raster, s=SC.view.s; g.clearRect(0,0,SC.W,SC.H);
+  const pat=scPattern(); g.imageSmoothingEnabled=s*SC.patK<2; g.drawImage(pat,scSx(0),scSy(0),R.w*s,R.h*s);
+  g.strokeStyle='#8f8aff'; g.lineWidth=1.5; g.strokeRect(scSx(0),scSy(0),R.w*s,R.h*s);
+  const major=[100,200,250,500,1000,2000,4000].find(v=>v*s>=70)||8000;
+  g.fillStyle='#8d97a2'; g.font='10px "JetBrains Mono Variable","JetBrains Mono",monospace'; g.textBaseline='bottom'; g.textAlign='center';
+  for(let x=0;x<=R.w;x+=major) g.fillText(x,scSx(x),scSy(0)-4);
+  g.textAlign='right'; g.textBaseline='middle'; for(let y=0;y<=R.h;y+=major) g.fillText(y,scSx(0)-5,scSy(y));
+  for(const sc of SC.list){ const it=scItem(sc); if(!it.on||it.x==null) continue;
+    const sel=sc.key===SC.sel, hov=SC.hover===sc.key;
+    g.strokeStyle=sel?'#ffffff':hov?'rgba(255,255,255,.7)':'rgba(255,255,255,.25)'; g.lineWidth=sel?2:1;
+    g.strokeRect(scSx(it.x)+.5,scSy(it.y)+.5,it.w*s-1,it.h*s-1);
+    if(sel){ for(const [hx,hy] of scHandles(it)){ g.fillStyle='#fff'; g.strokeStyle='#8f8aff'; g.lineWidth=1.5; g.fillRect(hx-4,hy-4,8,8); g.strokeRect(hx-4,hy-4,8,8); } } }
+}
+function scHandles(it){ return [[scSx(it.x),scSy(it.y),'nw'],[scSx(it.x+it.w),scSy(it.y),'ne'],[scSx(it.x+it.w),scSy(it.y+it.h),'se'],[scSx(it.x),scSy(it.y+it.h),'sw']]; }
+function scHit(mx,my){ const X=scWx(mx), Y=scWy(my); for(let i=SC.list.length-1;i>=0;i--){ const s=SC.list[i], it=scItem(s); if(it.on&&it.x!=null&&X>=it.x&&X<=it.x+it.w&&Y>=it.y&&Y<=it.y+it.h) return s; } return null; }
+const scSnapV=v=>{ const n=+scOpts().snap||1; return Math.round(v/n)*n; };
+scC.addEventListener('contextmenu',e=>e.preventDefault());
+scC.addEventListener('wheel',e=>{ e.preventDefault(); const r=scC.getBoundingClientRect();
+  if(e.ctrlKey||e.metaKey) scZoomAt(Math.exp(-e.deltaY*.01),e.clientX-r.left,e.clientY-r.top);
+  else if(e.deltaMode===1||(e.deltaX===0&&Number.isInteger(e.deltaY)&&Math.abs(e.deltaY)>=50)) scZoomAt(Math.exp(-Math.sign(e.deltaY)*.18),e.clientX-r.left,e.clientY-r.top);
+  else { SC.view.ox-=e.deltaX; SC.view.oy-=e.deltaY; scDraw2d(); } },{passive:false});
+scC.addEventListener('pointerdown',e=>{
+  scC.focus(); const r=scC.getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top; scC.setPointerCapture(e.pointerId);
+  if(e.button===1||e.button===2||spaceDown){ SC.drag={mode:'pan',x:e.clientX,y:e.clientY,ox:SC.view.ox,oy:SC.view.oy}; return; }
+  const cur=SC.list.find(s=>s.key===SC.sel);
+  if(cur){ const it=scItem(cur), h=scHandles(it).find(([hx,hy])=>Math.abs(mx-hx)<=7&&Math.abs(my-hy)<=7);
+    if(h){ SC.drag={mode:'resize',it,s:cur,corner:h[2],o:{x:it.x,y:it.y,w:it.w,h:it.h},moved:false}; return; } }
+  const hit=scHit(mx,my);
+  if(hit){ SC.sel=hit.key; const it=scItem(hit); SC.drag={mode:'move',it,mx,my,x0:it.x,y0:it.y,moved:false}; scRenderInsp(); scRenderRows(); scDraw2d(); return; }
+  SC.drag={mode:'pan',x:e.clientX,y:e.clientY,ox:SC.view.ox,oy:SC.view.oy};
+});
+scC.addEventListener('pointermove',e=>{
+  const r=scC.getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top, D=SC.drag;
+  if(!D){ const h=scHit(mx,my); const k=h?.key||null; if(k!==SC.hover){ SC.hover=k; scDraw2d(); }
+    const cur=SC.list.find(s=>s.key===SC.sel); const onHandle=cur&&scHandles(scItem(cur)).some(([hx,hy])=>Math.abs(mx-hx)<=7&&Math.abs(my-hy)<=7);
+    scC.style.cursor=onHandle?'nwse-resize':h?'move':spaceDown?'grab':'default'; return; }
+  if(D.mode==='pan'){ SC.view.ox=D.ox+e.clientX-D.x; SC.view.oy=D.oy+e.clientY-D.y; scDraw2d(); return; }
+  if(D.mode==='move'){ if(!D.moved&&Math.hypot(mx-D.mx,my-D.my)<3) return; D.moved=true;
+    D.it.x=scSnapV(D.x0+(mx-D.mx)/SC.view.s); D.it.y=scSnapV(D.y0+(my-D.my)/SC.view.s); SC.patDirty=true; scDraw2dSoon(); scLiveInsp(); return; }
+  if(D.mode==='resize'){ D.moved=true; const {o,corner,it}=D, X=scSnapV(scWx(mx)), Y=scSnapV(scWy(my));
+    let x1=o.x,y1=o.y,x2=o.x+o.w,y2=o.y+o.h;
+    if(corner.includes('w')) x1=Math.min(X,x2-1); if(corner.includes('e')) x2=Math.max(X,x1+1);
+    if(corner.includes('n')) y1=Math.min(Y,y2-1); if(corner.includes('s')) y2=Math.max(Y,y1+1);
+    let w=x2-x1, h=y2-y1;
+    if(it.lock){ const [nw,nh]=scFootNative(D.s), a=nw/nh; if(w/h>a) w=Math.max(1,Math.round(h*a)); else h=Math.max(1,Math.round(w/a));
+      if(corner.includes('w')) x1=x2-w; if(corner.includes('n')) y1=y2-h; }
+    Object.assign(it,{x:x1,y:y1,w,h}); SC.patDirty=true; scDraw2dSoon(); scLiveInsp(); }
+});
+scC.addEventListener('pointerup',()=>{ const D=SC.drag; SC.drag=null; if(D&&D.moved){ SC.texDirty=true; scSave(); scRenderAll(); } });
+$('scZIn').onclick=()=>scZoomAt(1.25,SC.W/2,SC.H/2); $('scZOut').onclick=()=>scZoomAt(.8,SC.W/2,SC.H/2); $('scZFit').onclick=scFit2d;
+new ResizeObserver(()=>{ if(MOD!=='screens'||SC.tab!=='uv') return; const fresh=SC.W===0; scSize2d(); fresh?scFit2d():scDraw2d(); }).observe($('scStage2d'));
+document.addEventListener('keydown',e=>{
+  if(MOD!=='screens') return; const tag=(e.target.tagName||'').toLowerCase(); if(tag==='input'||tag==='select'||tag==='textarea') return;
+  if(e.metaKey||e.ctrlKey) return;
+  const s=SC.list.find(x=>x.key===SC.sel); if(!s) return; const it=scItem(s);
+  const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+  if(arrows[e.key]){ e.preventDefault(); const n=e.shiftKey?10:1; it.x+=arrows[e.key][0]*n; it.y+=arrows[e.key][1]*n; scChanged(); }
+  else if(e.key==='r'||e.key==='R'){ scRotate(s,e.shiftKey?-90:90); }
+  else if(e.key==='f'||e.key==='F'){ SC.tab==='three'?scFit3d():scFit2d(); }
+});
+function scRotate(s,deg){ const it=scItem(s), R=scOpts().raster; const cx=it.x+it.w/2, cy=it.y+it.h/2; it.rot=(((it.rot+deg)%360)+360)%360; [it.w,it.h]=[it.h,it.w]; it.x=Math.round(cx-it.w/2); it.y=Math.round(cy-it.h/2);
+  // keep it on the raster when it fits
+  if(it.w<=R.w) it.x=Math.min(Math.max(0,it.x),R.w-it.w); if(it.h<=R.h) it.y=Math.min(Math.max(0,it.y),R.h-it.h); scChanged(); }
+function scChanged(){ SC.patDirty=true; SC.texDirty=true; scSave(); scRenderAll(); scBuild3d(false); }
+
+/* ================= screens: panels ================= */
+function scSyncControls(){ const o=scOpts();
+  $('scUnits').value=o.units; $('scUp').value=o.up; $('scDepth').value=o.maxDepth; $('scMin').value=o.minSize; $('scGap').value=o.gap; $('scHoriz').checked=!!o.horizontal;
+  $('scRW').value=o.raster.w; $('scRH').value=o.raster.h; $('scPitch').value=o.pitch; $('scSnap').value=String(o.snap); $('scFit').checked=!!o.fit;
+  $('scSplit').value=o.split; $('scFlipV').checked=!!o.flipV; $('scPng').checked=!!o.png; $('scCsv').checked=!!o.csv; }
+function scRenderClasses(){
+  const o=scOpts(), cl=SC.summary?.classes||[];
+  if(!cl.length){ $('scClasses').innerHTML='Load a model to choose classes.'; return; }
+  $('scClasses').innerHTML=cl.map(c=>`<label class="chk"><input type="checkbox" data-sccls="${esc(c.name)}" ${!o.classes||o.classes.includes(c.name)?'checked':''}> ${esc(c.name)} <span class="note">· ${c.objects.toLocaleString()} object${c.objects===1?'':'s'}</span></label>`).join('');
+}
+$('scClasses').addEventListener('change',e=>{ const o=scOpts(), all=[...document.querySelectorAll('[data-sccls]')]; const on=all.filter(i=>i.checked).map(i=>i.dataset.sccls); o.classes=on.length===all.length?null:on; scSave(); scDetect(); });
+function scIssues(){
+  const o=scOpts(), R=o.raster, on=scOn().filter(s=>scItem(s).x!=null), out=[];
+  for(const s of on){ const it=scItem(s); if(it.x<0||it.y<0||it.x+it.w>R.w||it.y+it.h>R.h) out.push(['w',`${scName(s)} runs outside the ${R.w}×${R.h} raster.`]); }
+  for(let i=0;i<on.length;i++) for(let j=i+1;j<on.length;j++){ const a=scItem(on[i]), b=scItem(on[j]);
+    if(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h) out.push(['e',`${scName(on[i])} and ${scName(on[j])} overlap on the raster. They will show the same content.`]); }
+  for(const s of on){ const it=scItem(s), [nw,nh]=scFootNative(s), k=it.w/nw;
+    if(Math.abs(it.w/it.h-nw/nh)>0.02*nw/nh) out.push(['w',`${scName(s)} is stretched: its raster area does not match the screen's ${s.w.toFixed(2)} × ${s.h.toFixed(2)} m shape.`]);
+    else if(k<0.98) out.push(['k',`${scName(s)} is at ${Math.round(k*100)}% of its native ${nw}×${nh} px.`]); }
+  return out;
+}
+function scRenderAll(){ scRenderStats(); scRenderRows(); scRenderInsp(); scDraw2d(); }
+function scRenderStats(){
+  const o=scOpts(), R=o.raster, on=scOn(), iss=scIssues();
+  const px=on.reduce((a,s)=>{ const [w,h]=scNative(s); return a+w*h; },0), used=on.reduce((a,s)=>{ const it=scItem(s); return a+(it.w||0)*(it.h||0); },0);
+  const over=iss.filter(i=>i[0]==='e').length, off=iss.filter(i=>/outside/.test(i[1])).length;
+  const st=[['Screens',SC.list.length?`${on.length}/${SC.list.length}`:'–',''],['Native pixels',px?fmtN(px):'–',''],['Screen area',SC.list.length?Math.round(on.reduce((a,s)=>a+s.w*s.h,0))+' m²':'–',''],['Raster used',SC.list.length?Math.round(used/(R.w*R.h)*100)+'%':'–',''],['Overlaps',over,over?'bad':'ok'],['Off raster',off,off?'warn':'ok']];
+  $('scStats').innerHTML=st.map(([k,v,c])=>`<div class="stat ${c}"><b>${v}</b><span>${k}</span></div>`).join('');
+  $('scIssues').innerHTML=SC.list.length?(iss.length?iss:[['k','Every screen is on the raster with no overlaps.']]).map(([c,t])=>`<div class="${c}">${c==='e'?'✕':c==='w'?'!':'✓'} ${esc(t)}</div>`).join(''):'';
+  $('scExport').disabled=!on.length; $('scExportSel').disabled=!SC.sel;
+  $('scExportNote').textContent=on.length?`${o.split==='single'?1:on.length} OBJ file${o.split==='single'||on.length===1?'':'s'}${o.png?' + test pattern':''}${o.csv?' + layout sheet':''}.`:'';
+}
+function scRenderRows(){
+  if(!SC.list.length){ $('scRows').innerHTML=`<tr><td colspan="7" class="l empty">${SC.summary?'No screens found with these settings.':'Open a Vectorworks OBJ to find its screens.'}</td></tr>`; return; }
+  $('scRows').innerHTML=SC.list.map(s=>{ const it=scItem(s), [nw,nh]=scNative(s), sel=s.key===SC.sel;
+    return `<tr class="${sel?'scsel':''}" data-sckey="${s.key}"><td class="l"><input type="checkbox" data-scon="${s.key}" ${it.on?'checked':''} aria-label="Include ${esc(scName(s))}"></td>
+    <td class="l"><i class="sw" style="background:${scColor(s)}"></i>${esc(scName(s))}</td><td>${s.w.toFixed(2)} × ${s.h.toFixed(2)}</td><td>${s.objects}</td><td>${nw}×${nh}</td>
+    <td class="l">${it.on&&it.x!=null?`${it.x},${it.y} · ${it.w}×${it.h}${it.rot?` · ${it.rot}°`:''}${it.flipH?' · ↔':''}${it.flipV?' · ↕':''}`:'–'}</td><td class="l">${it.mode==='faces'?'Front faces':'Clean quad'}</td></tr>`; }).join('');
+}
+$('scRows').addEventListener('click',e=>{ const on=e.target.closest('[data-scon]'); if(on) return; const tr=e.target.closest('[data-sckey]'); if(tr){ SC.sel=tr.dataset.sckey; scRenderAll(); } });
+function scSetAll(on){ SC.list.forEach(s=>{ scItem(s).on=on; }); if(on){ const miss=SC.list.filter(s=>scItem(s).x==null); if(miss.length) scAutoLayout(miss); } scChanged(); }
+$('scAll').onclick=()=>scSetAll(true); $('scNone').onclick=()=>scSetAll(false);
+$('scRows').addEventListener('change',e=>{ const k=e.target.dataset.scon; if(!k) return; const s=SC.list.find(x=>x.key===k), it=scItem(s); it.on=e.target.checked;
+  if(it.on&&it.x==null) scAutoLayout([s]); scChanged(); });
+function scRenderInsp(){
+  const el=$('scInsp'), s=SC.list.find(x=>x.key===SC.sel);
+  if(!s){ el.innerHTML=`<div class="sec"><h3>No screen selected</h3><div class="note">Open a model, then pick a screen in the table or on the UV map.</div></div>`+scKeys(); return; }
+  const it=scItem(s), [nw,nh]=scNative(s), f=scFrame(s);
+  const facing=Math.abs(f.n[1])>0.9?(f.n[1]>0?'up':'down'):(()=>{ const a=Math.round(Math.atan2(f.n[0],f.n[2])*180/Math.PI); return Math.abs(a)>150?'away from the audience':a===0?'the audience':`the audience, turned ${Math.abs(a)}° towards stage ${a>0?'left':'right'}`; })();
+  el.innerHTML=`<div class="sec"><div class="row" style="justify-content:space-between;align-items:center"><h3>${esc(scName(s))}</h3><label class="chk"><input type="checkbox" id="sci_on" ${it.on?'checked':''}> Include</label></div>
+    <div class="row"><label>Name<input type="text" id="sci_name" value="${esc(scName(s))}"></label></div>
+    <div class="calc">${s.w.toFixed(3)} × ${s.h.toFixed(3)} m · ${s.objects} cabinet${s.objects>1?'s':''} · ${(s.depth*1000).toFixed(0)} mm deep<br>Faces ${facing}</div>
+    <div class="row"><button class="sm" id="sci_flip">Flip facing</button></div>
+    <div class="row"><label>Geometry<select id="sci_mode"><option value="quad" ${it.mode==='quad'?'selected':''}>Clean quad (2 triangles)</option><option value="faces" ${it.mode==='faces'?'selected':''}>Original front faces</option></select></label></div>
+  </div>
+  <div class="sec"><div class="lbl">Pixels</div>
+    <div class="row">${num('sci_pitch','Pitch (mm)',scPitch(it),'min="0.5" step="0.1"')}<label>Native<input type="text" value="${nw} × ${nh}" disabled></label></div>
+  </div>
+  <div class="sec"><div class="lbl">On the raster (px)</div>
+    <div class="row">${num('sci_x','X',it.x??0)}${num('sci_y','Y',it.y??0)}</div>
+    <div class="row">${num('sci_w','Width',it.w??0,'min="1"')}${num('sci_h','Height',it.h??0,'min="1"')}</div>
+    <label class="chk"><input type="checkbox" id="sci_lock" ${it.lock?'checked':''}> Keep the screen's shape when resizing</label>
+    <div class="row"><button class="sm" id="sci_native">Native size</button><button class="sm" id="sci_rl" aria-label="Rotate 90 degrees counter-clockwise">↺ 90</button><button class="sm" id="sci_rr" aria-label="Rotate 90 degrees clockwise">↻ 90</button></div>
+    <div class="row"><label class="chk"><input type="checkbox" id="sci_fh" ${it.flipH?'checked':''}> Flip H</label><label class="chk"><input type="checkbox" id="sci_fv" ${it.flipV?'checked':''}> Flip V</label></div>
+    <div class="calc" id="sci_calc"></div>
+  </div>`+scKeys();
+  scLiveInsp();
+}
+function scKeys(){ return `<div class="sec"><div class="lbl">Shortcuts</div><div class="kbd"><kbd>←↑→↓</kbd> nudge 1 px · <kbd>Shift</kbd> 10 px<br><kbd>R</kbd> rotate 90° · <kbd>F</kbd> fit</div></div>`; }
+function scLiveInsp(){ const s=SC.list.find(x=>x.key===SC.sel); if(!s) return; const it=scItem(s), [nw,nh]=scFootNative(s);
+  for(const [id,k] of [['sci_x','x'],['sci_y','y'],['sci_w','w'],['sci_h','h']]){ const i=$(id); if(i&&document.activeElement!==i) i.value=it[k]??0; }
+  const c=$('sci_calc'); if(c&&it.w) c.innerHTML=`${Math.round(it.w/nw*100)}% of native · UV ${(it.x/scOpts().raster.w).toFixed(4)}, ${(it.y/scOpts().raster.h).toFixed(4)} → ${((it.x+it.w)/scOpts().raster.w).toFixed(4)}, ${((it.y+it.h)/scOpts().raster.h).toFixed(4)}`; }
+$('scInsp').addEventListener('change',e=>{ const s=SC.list.find(x=>x.key===SC.sel); if(!s) return; const it=scItem(s), id=e.target.id, v=e.target.type==='checkbox'?e.target.checked:e.target.value;
+  const n=x=>Math.round(+x||0);
+  if(id==='sci_on'){ it.on=v; if(v&&it.x==null) scAutoLayout([s]); }
+  else if(id==='sci_name') it.name=v.trim();
+  else if(id==='sci_mode') it.mode=v;
+  else if(id==='sci_pitch'){ it.pitch=Math.max(0.5,+v||scOpts().pitch); if(Math.abs(it.pitch-scOpts().pitch)<1e-9) it.pitch=0; }
+  else if(id==='sci_x') it.x=n(v); else if(id==='sci_y') it.y=n(v);
+  else if(id==='sci_w'||id==='sci_h'){ const [nw,nh]=scFootNative(s); if(id==='sci_w'){ it.w=Math.max(1,n(v)); if(it.lock) it.h=Math.max(1,Math.round(it.w*nh/nw)); } else { it.h=Math.max(1,n(v)); if(it.lock) it.w=Math.max(1,Math.round(it.h*nw/nh)); } }
+  else if(id==='sci_lock') it.lock=v; else if(id==='sci_fh') it.flipH=v; else if(id==='sci_fv') it.flipV=v;
+  scChanged(); });
+$('scInsp').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; const s=SC.list.find(x=>x.key===SC.sel); if(!s) return; const it=scItem(s);
+  if(b.id==='sci_flip'){ it.flip=!it.flip; scChanged(); toast(`${scName(s)} now faces the other way`); }
+  if(b.id==='sci_native'){ const [w,h]=scFootNative(s); it.w=w; it.h=h; scChanged(); }
+  if(b.id==='sci_rl') scRotate(s,-90); if(b.id==='sci_rr') scRotate(s,90); });
+function scBind(id,fn,detect){ $(id).addEventListener('change',e=>{ const o=scOpts(); fn(o,e.target.type==='checkbox'?e.target.checked:e.target.value); scSave(); if(detect) scDetect(); else scChanged(); }); }
+scBind('scUnits',(o,v)=>o.units=v,true); scBind('scUp',(o,v)=>o.up=v,true);
+scBind('scDepth',(o,v)=>o.maxDepth=Math.max(1,+v||400),true); scBind('scMin',(o,v)=>o.minSize=Math.max(1,+v||300),true); scBind('scGap',(o,v)=>o.gap=Math.max(0,+v||0),true); scBind('scHoriz',(o,v)=>o.horizontal=!!v,true);
+scBind('scRW',(o,v)=>{ o.raster.w=Math.max(16,Math.min(16384,Math.round(+v||3840))); SC.patDirty=true; setTimeout(scFit2d); });
+scBind('scRH',(o,v)=>{ o.raster.h=Math.max(16,Math.min(16384,Math.round(+v||2160))); SC.patDirty=true; setTimeout(scFit2d); });
+scBind('scPitch',(o,v)=>o.pitch=Math.max(0.5,+v||3.9)); scBind('scSnap',(o,v)=>o.snap=+v||1); scBind('scFit',(o,v)=>o.fit=!!v);
+scBind('scSplit',(o,v)=>o.split=v); scBind('scFlipV',(o,v)=>o.flipV=!!v); scBind('scPng',(o,v)=>o.png=!!v); scBind('scCsv',(o,v)=>o.csv=!!v);
+$('scAuto').onclick=()=>{ const k=scAutoLayout(); scChanged(); scFit2d(); toast(k<1?`Packed at ${Math.round(k*100)}% of native to fit the raster`:'Packed at native resolution'); };
+$('scFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(f) screensLoad(f); e.target.value=''; });
+document.querySelectorAll('.sctab').forEach(b=>b.onclick=()=>{ SC.tab=b.dataset.sctab; document.querySelectorAll('.sctab').forEach(x=>x.setAttribute('aria-selected',x===b));
+  $('scPaneUv').hidden=SC.tab!=='uv'; $('scPaneThree').hidden=SC.tab!=='three';
+  if(SC.tab==='uv'){ scSize2d(); scDraw2d(); } else { scInit3(); scResize3(); scBuild3d(!SC.three?.fitted); } });
+
+/* ================= screens: geometry ================= */
+// Returns {pos, uv, nrm, idx} in metres for one screen, with UVs pointing into its raster area.
+function scGeometry(s,flipV){
+  const it=scItem(s), f=scFrame(s), {n,r,u,x0,x1,y0,y1,front}=f, W=x1-x0||1, H=y1-y0||1;
+  if(it.mode!=='faces'){
+    const pos=[], uv=[];
+    for(const [sN,tN] of [[0,0],[1,0],[1,1],[0,1]]){ const a=x0+sN*W, b=y0+tN*H; for(let k=0;k<3;k++) pos.push(r[k]*a+u[k]*b+n[k]*front); uv.push(...scUV(it,sN,tN,flipV)); }
+    return {pos:new Float32Array(pos),uv:new Float32Array(uv),nrm:n,idx:new Uint32Array([0,1,2,0,2,3])};
+  }
+  // original front faces: triangles facing the audience that sit on the front plane, planar-mapped into the screen's raster area
+  const P=s.positions, I=s.indices, tol=Math.max(0.02,f.depth*0.25), pos=[], uv=[], idx=[];
+  const at=v=>[P[v*3],P[v*3+1],P[v*3+2]];
+  for(let t=0;t<I.length;t+=3){ let A=at(I[t]),B=at(I[t+1]),C=at(I[t+2]);
+    const fn=norm(cross(B.map((v,i)=>v-A[i]),C.map((v,i)=>v-A[i]))); const dn=dot(fn,n);
+    if(Math.abs(dn)<0.7||Math.min(dot(A,n),dot(B,n),dot(C,n))<front-tol) continue;
+    if(dn<0) [B,C]=[C,B];
+    for(const p of [A,B,C]){ idx.push(pos.length/3); pos.push(...p); uv.push(...scUV(it,(dot(p,r)-x0)/W,(dot(p,u)-y0)/H,flipV)); } }
+  return {pos:new Float32Array(pos),uv:new Float32Array(uv),nrm:n,idx:new Uint32Array(idx)};
+}
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const norm=a=>{ const l=Math.hypot(a[0],a[1],a[2])||1; return [a[0]/l,a[1]/l,a[2]/l]; };
+
+/* ================= screens: 3D ================= */
+function scInit3(){
+  if(SC.three||!window.THREE) return;
+  const host=$('scStage3d'), r=new THREE.WebGLRenderer({antialias:true}); r.setPixelRatio(devicePixelRatio||1); r.setClearColor(0x1b1c24); host.prepend(r.domElement);
+  const sc=new THREE.Scene(), cam=new THREE.PerspectiveCamera(45,1,.05,2000), ctl=new THREE.OrbitControls(cam,r.domElement); ctl.enableDamping=true;
+  sc.add(new THREE.HemisphereLight(0xffffff,0x40414a,.7)); const dl=new THREE.DirectionalLight(0xffffff,.6); dl.position.set(-10,20,25); sc.add(dl);
+  const grid=new THREE.GridHelper(60,60,0x3a3b47,0x2b2c37); sc.add(grid);
+  SC.three={r,sc,cam,ctl,host,grp:new THREE.Group(),grid,dirty:true,tex:null,fitted:false}; sc.add(SC.three.grp); cam.position.set(0,6,20);
+  ctl.addEventListener('change',()=>{ SC.three.dirty=true; });
+  const loop=()=>{ requestAnimationFrame(loop); if(MOD!=='screens'||SC.tab!=='three') return; const moved=ctl.update(); if(moved||SC.three.dirty){ SC.three.dirty=false; r.render(sc,cam); } }; loop();
+  new ResizeObserver(scResize3).observe(host);
+}
+function scResize3(){ const T=SC.three; if(!T) return; const b=T.host.getBoundingClientRect(); if(!b.width) return; T.r.setSize(b.width,b.height); T.cam.aspect=b.width/b.height; T.cam.updateProjectionMatrix(); T.dirty=true; }
+function scBuild3d(refit){
+  const T=SC.three; if(!T) return;
+  while(T.grp.children.length){ const c=T.grp.children.pop(); c.geometry?.dispose(); if(c.material&&c.material!==T.mat&&c.material!==T.back&&c.material!==T.ghost) c.material.dispose(); }
+  if(!T.tex||SC.texDirty){ const pat=scPattern(); if(T.tex) T.tex.dispose(); T.tex=new THREE.CanvasTexture(pat); T.tex.anisotropy=4; T.tex.encoding=THREE.sRGBEncoding; SC.texDirty=false;
+    T.mat?.dispose(); T.mat=new THREE.MeshBasicMaterial({map:T.tex,side:THREE.FrontSide}); }
+  T.back=T.back||new THREE.MeshBasicMaterial({color:0x2b2c37,side:THREE.BackSide});
+  T.ghost=T.ghost||new THREE.MeshLambertMaterial({color:0x8b8d99,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide});
+  for(const s of SC.list){
+    const og=new THREE.BufferGeometry(); og.setAttribute('position',new THREE.BufferAttribute(s.positions,3)); og.setIndex(new THREE.BufferAttribute(s.indices,1)); og.computeVertexNormals();
+    T.grp.add(new THREE.Mesh(og,T.ghost));
+    const it=scItem(s); if(!it.on||it.x==null) continue;
+    const G=scGeometry(s,false); if(!G.idx.length) continue;
+    const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.BufferAttribute(G.pos,3)); geo.setAttribute('uv',new THREE.BufferAttribute(G.uv,2)); geo.setIndex(new THREE.BufferAttribute(G.idx,1)); geo.computeVertexNormals();
+    // lift a hair off the cabinet front so the pattern never z-fights with the source geometry
+    const m1=new THREE.Mesh(geo,T.mat); m1.position.set(G.nrm[0]*0.003,G.nrm[1]*0.003,G.nrm[2]*0.003); T.grp.add(m1);
+    const m2=new THREE.Mesh(geo,T.back); m2.position.copy(m1.position); T.grp.add(m2);
+  }
+  T.dirty=true; if(refit) scFit3d();
+}
+function scFit3d(){ const T=SC.three; if(!T) return; const box=new THREE.Box3().setFromObject(T.grp); if(box.isEmpty()) return;
+  const c=box.getCenter(new THREE.Vector3()), sz=box.getSize(new THREE.Vector3()).length();
+  T.ctl.target.copy(c); T.cam.position.set(c.x,c.y+sz*.15,c.z+sz*1.1); T.cam.near=sz/2000; T.cam.far=sz*30; T.cam.updateProjectionMatrix(); T.grid.position.y=Math.min(0,box.min.y); T.fitted=true; T.dirty=true; }
+$('scFit3d').onclick=scFit3d;
+
+/* ================= screens: export ================= */
+function scObj(list,o){
+  const f6=v=>{ let s=v.toFixed(6); s=s.replace(/0+$/,''); if(s.endsWith('.')) s=s.slice(0,-1); return s==='-0'?'0':s; }, f4=v=>{ let s=v.toFixed(4); s=s.replace(/0+$/,''); if(s.endsWith('.')) s=s.slice(0,-1); return s==='-0'?'0':s; };
+  const out=[`# PXLBuilder screens · raster ${o.raster.w}x${o.raster.h} · metres, Y up${o.flipV?' · V flipped':''}`]; let vb=0, nb=0;
+  for(const s of list){ const G=scGeometry(s,o.flipV); if(!G.idx.length) continue;
+    out.push(`o ${scName(s).replace(/\s+/g,'_')}`);
+    for(let i=0;i<G.pos.length;i+=3) out.push(`v ${f4(G.pos[i])} ${f4(G.pos[i+1])} ${f4(G.pos[i+2])}`);
+    for(let i=0;i<G.uv.length;i+=2) out.push(`vt ${f6(G.uv[i])} ${f6(G.uv[i+1])}`);
+    out.push(`vn ${f4(G.nrm[0])} ${f4(G.nrm[1])} ${f4(G.nrm[2])}`); nb++;
+    for(let i=0;i<G.idx.length;i+=3){ const a=G.idx[i]+1+vb, b=G.idx[i+1]+1+vb, c=G.idx[i+2]+1+vb; out.push(`f ${a}/${a}/${nb} ${b}/${b}/${nb} ${c}/${c}/${nb}`); }
+    vb+=G.pos.length/3; }
+  return out.join('\n')+'\n';
+}
+async function scExport(onlySel){
+  const o=scOpts(), list=onlySel?SC.list.filter(s=>s.key===SC.sel):scOn(); if(!list.length) return;
+  const base=((SC.file?.name||'screens').replace(/\.obj$/i,'').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_'))||'screens';
+  const files=[];
+  if(o.split==='single'||list.length===1) files.push({name:`${base}_${list.length===1?scName(list[0]).replace(/[^\w-]+/g,'_'):'screens'}.obj`,data:scObj(list,o)});
+  else list.forEach(s=>files.push({name:`${base}_${scName(s).replace(/[^\w-]+/g,'_')}.obj`,data:scObj([s],o)}));
+  if(o.csv){ const rows=[['screen','x','y','width','height','rotation','flip_h','flip_v','native_w','native_h','pitch_mm','width_m','height_m']];
+    list.forEach(s=>{ const it=scItem(s), [nw,nh]=scNative(s); rows.push([scName(s),it.x,it.y,it.w,it.h,it.rot,it.flipH?1:0,it.flipV?1:0,nw,nh,scPitch(it),s.w.toFixed(3),s.h.toFixed(3)]); });
+    files.push({name:`${base}_raster_${o.raster.w}x${o.raster.h}.csv`,data:rows.map(r=>r.map(v=>/[",]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:v).join(',')).join('\n')+'\n'}); }
+  if(o.png){ const k=Math.min(1,8192/Math.max(o.raster.w,o.raster.h)), c=document.createElement('canvas'); c.width=Math.round(o.raster.w*k); c.height=Math.round(o.raster.h*k);
+    scDrawPattern(c.getContext('2d'),k); const blob=await new Promise(r=>c.toBlob(r,'image/png'));
+    files.push({name:`${base}_raster_${o.raster.w}x${o.raster.h}${k<1?`_preview_${c.width}x${c.height}`:''}.png`,data:new Uint8Array(await blob.arrayBuffer())}); }
+  try{
+    if(window.pxl?.saveMany){ const dir=await window.pxl.saveMany(files); toast(dir?`Saved ${files.length} file${files.length>1?'s':''}`:'Export cancelled'); return; }
+    if(files.length===1){ await download(files[0].name,files[0].data); return; }
+    const z=new JSZip(); files.forEach(f=>z.file(f.name,f.data)); await download(`${base}_screens.zip`,await z.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:3}}));
+  }catch(e){ toast('Could not save: '+e.message); }
+}
+$('scExport').onclick=()=>scExport(false); $('scExportSel').onclick=()=>scExport(true);
+
 /* ================= desktop bridge ================= */
 if(window.pxl){
   document.documentElement.classList.add('is-desktop','is-'+window.pxl.platform);
   const inField=()=>/^(input|select|textarea)$/i.test(document.activeElement?.tagName||'');
   window.pxl.onFiles(list=>handleFiles(list.map(f=>new File([f.data],f.name))));
-  window.pxl.onStream?.({begin:(n,s)=>stageStreamBegin(n,s),chunk:b=>stageStreamChunk(b),end:()=>stageStreamEnd()});
+  let streamTo='stage'; // the module that was active when the stream began receives all of it
+  window.pxl.onStream?.({begin:(n,s)=>{ streamTo=MOD==='screens'?'screens':'stage'; streamTo==='screens'?scStreamBegin(n,s):stageStreamBegin(n,s); },
+    chunk:b=>streamTo==='screens'?scStreamChunk(b):stageStreamChunk(b), end:()=>streamTo==='screens'?scStreamEnd():stageStreamEnd()});
   const tabTo=k=>document.querySelector(`.tab[data-tab="${k}"]`).click();
   const CMD={
     new:()=>{ pushReplace({name:'Untitled',raster:{w:S.raster.w,h:S.raster.h},snap:S.snap||1,fill:S.fill,types:S.types.map(t=>({...t})),fixtures:[]}); toast('New project. Fixture types kept. Undo to go back.'); },
@@ -1196,7 +1678,7 @@ if(window.pxl){
     tabRaster:()=>tabTo('raster'), tab3d:()=>tabTo('three'), tabTable:()=>tabTo('table'),
     fit:()=>tab==='three'?fit3d():fit2d(), zoomIn:()=>zoomAt(1.25,W2/2,H2/2), zoomOut:()=>zoomAt(.8,W2/2,H2/2),
     newType:()=>newType(), autopatch:()=>$('apAll').click(),
-    modStage:()=>setModule('stage'), modDmx:()=>setModule('dmx')
+    modStage:()=>setModule('stage'), modScreens:()=>setModule('screens'), modDmx:()=>setModule('dmx')
   };
   window.pxl.onCommand(c=>CMD[c]?.());
 }
@@ -1205,7 +1687,7 @@ if(window.pxl){
 (function boot(){
   let p=null; try{ const raw=localStorage.getItem(STORE)||localStorage.getItem('pixmap-patch-builder:v1'); if(raw){ const j=JSON.parse(raw); if(validProject(j)) p=j; } }catch(e){}
   setState(p||exampleProject()); renderInsp();
-  syncStageControls(); renderStage();
-  try{ const m=localStorage.getItem('pxlbuilder:mod'); if(m==='stage') setModule('stage'); }catch(e){}
+  syncStageControls(); renderStage(); scSyncControls(); scRenderAll();
+  try{ const m=localStorage.getItem('pxlbuilder:mod'); if(m==='stage'||m==='screens') setModule(m); }catch(e){}
 })();
 </script>

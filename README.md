@@ -5,6 +5,10 @@ disguise prep tools by PXLBOX.
 - **Stage** — turn heavy Vectorworks OBJ exports into light disguise props: one OBJ per class, metres, Y up, shared origin.
   Per class: simplify, keep full detail, bounding boxes, or leave out. Welds duplicate vertices, drops tiny parts and stacked duplicates,
   and protects thin parts (drapes, panels) that simplification would otherwise erase.
+- **Screens** — find the LED walls and projection surfaces in a Vectorworks OBJ (cabinets merged into one screen each),
+  rebuild each as a clean quad (or keep its front faces), and UV map it into a shared raster at its native resolution
+  (size ÷ pixel pitch). Adjust each screen's raster area in the UV editor (move, resize, rotate 90°, flip), check it on the
+  3D view with a test pattern, and export per-screen or combined OBJs with UVs, plus the raster test pattern (.png) and a layout sheet (.csv).
 - **DMX Screens** — lay out pixel fixtures on a raster, patch them, and export a disguise DMX table (`x,y,universe,channel`).
   Imports Resolume Advanced Output (Lumiverse) XML, GDTF fixtures and OBJ meshes.
 
@@ -55,7 +59,7 @@ and notarised by Apple and opens without warnings. Without them, builds are ad-h
 
 - `src/app.html` — the whole app (UI + logic). Edit this, not `app/`.
 - `build.js` — writes `app/index.html` (offline desktop build with local fonts and libraries) and `dist/pxlbuilder-web.html` (hosted version).
-- `src/stage-core.js` — Stage engine (streaming OBJ parser, weld, simplify, export). Runs in a Web Worker; also loads in Node for tests.
+- `src/stage-core.js` — Stage and Screens engine (streaming OBJ parser, weld, simplify, screen detection, export). Runs in a Web Worker; also loads in Node for tests.
 - `main.js`, `preload.js` — Electron window, native menus, open/save dialogs, streaming of large OBJ files, update check.
 - `.github/workflows/release.yml` — builds, signs and publishes releases.
 
@@ -70,7 +74,8 @@ You can also launch the app with an `.obj` path (or use Open With) to load it st
 | ⌘/Ctrl D · Alt-drag | Duplicate |
 | R · ⇧R | Rotate selection ±90° |
 | ⌘/Ctrl I | Import Vectorworks OBJ into Stage |
-| ⌘/Ctrl ⇧1 · ⇧2 | Stage · DMX Screens |
+| ⌘/Ctrl ⇧I | Import Vectorworks OBJ into Screens |
+| ⌘/Ctrl ⇧1 · ⇧2 · ⇧3 | Stage · Screens · DMX Screens |
 | ⌘/Ctrl 1 · 2 · 3 | Raster · 3D · Patch table (DMX) |
 | ⌘/Ctrl 0 | Fit view |
 | Arrows · ⇧ Arrows | Nudge 1 px · 10 px |

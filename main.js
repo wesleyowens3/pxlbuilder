@@ -86,6 +86,12 @@ async function openFiles(filters) {
   }
   if (small.length) win.webContents.send('files', small);
 }
+async function openScreensObj() {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'OBJ model', extensions: ['obj'] }] });
+  if (r.canceled || !r.filePaths[0]) return;
+  win.webContents.send('cmd', 'modScreens');
+  await streamObj(r.filePaths[0]);
+}
 async function openStageObj() {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'OBJ model', extensions: ['obj'] }] });
   if (r.canceled || !r.filePaths[0]) return;
@@ -102,6 +108,7 @@ const template = [
     { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => openFiles([{ name: 'PXLBuilder, Resolume, GDTF, OBJ', extensions: ['json', 'xml', 'gdtf', 'obj'] }]) },
     { type: 'separator' },
     { label: 'Import Vectorworks OBJ into Stage…', accelerator: 'CmdOrCtrl+I', click: () => openStageObj() },
+    { label: 'Import Vectorworks OBJ into Screens…', accelerator: 'CmdOrCtrl+Shift+I', click: () => openScreensObj() },
     { label: 'Import Resolume Advanced Output…', click: () => openFiles([{ name: 'Resolume XML', extensions: ['xml'] }]) },
     { label: 'Import GDTF…', accelerator: 'CmdOrCtrl+Shift+G', click: () => openFiles([{ name: 'GDTF', extensions: ['gdtf'] }]) },
     { label: 'Load OBJ…', click: () => openFiles([{ name: 'OBJ', extensions: ['obj'] }]) },
@@ -125,7 +132,8 @@ const template = [
   ]},
   { label: 'View', submenu: [
     { label: 'Stage', accelerator: 'CmdOrCtrl+Shift+1', click: send('modStage') },
-    { label: 'DMX Screens', accelerator: 'CmdOrCtrl+Shift+2', click: send('modDmx') },
+    { label: 'Screens', accelerator: 'CmdOrCtrl+Shift+2', click: send('modScreens') },
+    { label: 'DMX Screens', accelerator: 'CmdOrCtrl+Shift+3', click: send('modDmx') },
     { type: 'separator' },
     { label: 'Raster', accelerator: 'CmdOrCtrl+1', click: send('tabRaster') },
     { label: '3D', accelerator: 'CmdOrCtrl+2', click: send('tab3d') },

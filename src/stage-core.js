@@ -207,6 +207,108 @@ function processModel(m, opts, simplifier, progress = () => {}) {
   return out;
 }
 
+
+/* ---------- screens: detection ---------- */
+// Symmetric 3x3 eigen decomposition (Jacobi). Returns {values:[..], vectors:[[x,y,z] x3]} sorted by value descending.
+function eig3(A) {
+  const a = [[A[0], A[1], A[2]], [A[1], A[3], A[4]], [A[2], A[4], A[5]]], V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 32; sweep++) {
+    let off = Math.abs(a[0][1]) + Math.abs(a[0][2]) + Math.abs(a[1][2]); if (off < 1e-14) break;
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(a[p][q]) < 1e-18) continue;
+      const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), tt = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+      const c = 1 / Math.sqrt(tt * tt + 1), s = tt * c;
+      for (let k = 0; k < 3; k++) { const akp = a[k][p], akq = a[k][q]; a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq; }
+      for (let k = 0; k < 3; k++) { const apk = a[p][k], aqk = a[q][k]; a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk; }
+      for (let k = 0; k < 3; k++) { const vkp = V[k][p], vkq = V[k][q]; V[k][p] = c * vkp - s * vkq; V[k][q] = s * vkp + c * vkq; }
+    }
+  }
+  return [0, 1, 2].map(i => ({ value: a[i][i], vector: [V[0][i], V[1][i], V[2][i]] })).sort((x, y) => y.value - x.value);
+}
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+// Screen frame from a plane normal: n faces the audience, u is "up" on the screen, r is "right" seen from the front.
+function screenFrame(n0) {
+  let n = norm(n0);
+  if (Math.abs(n[1]) > 0.9) { if (n[1] < 0) n = n.map(v => -v); }            // floor / ceiling: face up
+  else if (Math.abs(n[2]) > 0.2) { if (n[2] < 0) n = n.map(v => -v); }       // face downstage (+Z, Vectorworks -Y)
+  else if (n[0] < 0) n = n.map(v => -v);
+  const ref = Math.abs(n[1]) > 0.9 ? [0, 0, -1] : [0, 1, 0];
+  const u = norm(ref.map((v, i) => v - dot(ref, n) * n[i])), r = cross(u, n);
+  return { n, u, r };
+}
+// Points: Float32Array xyz (metres, Y up). Returns the frame plus extents measured in it.
+function measure(pts, frame) {
+  const f = frame || screenFrame(pcaNormal(pts));
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, d0 = Infinity, d1 = -Infinity;
+  for (let i = 0; i < pts.length; i += 3) { const p = [pts[i], pts[i + 1], pts[i + 2]];
+    const x = dot(p, f.r), y = dot(p, f.u), d = dot(p, f.n);
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (d < d0) d0 = d; if (d > d1) d1 = d; }
+  return { ...f, rect: [x0, x1, y0, y1], front: d1, back: d0, depth: d1 - d0, w: x1 - x0, h: y1 - y0 };
+}
+function pcaNormal(pts) {
+  const n = pts.length / 3; let cx = 0, cy = 0, cz = 0;
+  for (let i = 0; i < pts.length; i += 3) { cx += pts[i]; cy += pts[i + 1]; cz += pts[i + 2]; }
+  cx /= n; cy /= n; cz /= n; const C = [0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < pts.length; i += 3) { const x = pts[i] - cx, y = pts[i + 1] - cy, z = pts[i + 2] - cz;
+    C[0] += x * x; C[1] += x * y; C[2] += x * z; C[3] += y * y; C[4] += y * z; C[5] += z * z; }
+  return eig3(C)[2].vector;
+}
+// opts: {units, up, maxDepthMm, minSizeMm, mergeGapMm, horizontal, classes:[names]|null}
+function detectScreens(m, opts) {
+  const s = UNIT[opts.units], P = m.positions, T = m.triangles, zup = opts.up === 'z';
+  const W = new Float32Array(P.length); // metres, Y up
+  for (let i = 0; i < P.length; i += 3) { const x = P[i] * s, y = P[i + 1] * s, z = P[i + 2] * s;
+    if (zup) { W[i] = x; W[i + 1] = z; W[i + 2] = -y; } else { W[i] = x; W[i + 1] = y; W[i + 2] = z; } }
+  const maxDepth = (opts.maxDepthMm ?? 400) / 1000, minSize = (opts.minSizeMm ?? 300) / 1000, gap = (opts.mergeGapMm ?? 50) / 1000;
+  const stamp = new Int32Array(P.length / 3).fill(-1), flat = [];
+  m.objects.forEach((o, oi) => {
+    if (opts.classes && !opts.classes.includes(o.cls)) return;
+    const idx = [];
+    for (let t = o.f0 * 3; t < o.f1 * 3; t++) { const v = T[t]; if (stamp[v] !== oi) { stamp[v] = oi; idx.push(v); } }
+    if (idx.length < 4) return;
+    const pts = new Float32Array(idx.length * 3); idx.forEach((v, k) => { pts[k * 3] = W[v * 3]; pts[k * 3 + 1] = W[v * 3 + 1]; pts[k * 3 + 2] = W[v * 3 + 2]; });
+    const g = measure(pts);
+    const minor = Math.min(g.w, g.h);
+    if (g.depth > maxDepth || minor < minSize || g.depth > 0.35 * minor) return;
+    if (!opts.horizontal && Math.abs(g.n[1]) > 0.7) return;
+    flat.push({ oi, cls: o.cls, pts, ...g });
+  });
+  // merge coplanar neighbours (LED cabinets) into screens
+  const parent = flat.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+  for (let i = 0; i < flat.length; i++) for (let j = i + 1; j < flat.length; j++) {
+    const a = flat[i], b = flat[j];
+    if (Math.abs(dot(a.n, b.n)) < 0.996 || Math.abs(a.front - dot(b.n, a.n) * b.front) > Math.max(0.05, gap)) continue;
+    // b's corners in a's frame
+    const bx = [], by = [];
+    for (const [sx, sy] of [[0, 2], [0, 3], [1, 2], [1, 3]]) { const c = [0, 1, 2].map(k => b.r[k] * b.rect[sx] + b.u[k] * b.rect[sy] + b.n[k] * b.front); bx.push(dot(c, a.r)); by.push(dot(c, a.u)); }
+    const gx = Math.max(a.rect[0] - Math.max(...bx), Math.min(...bx) - a.rect[1]), gy = Math.max(a.rect[2] - Math.max(...by), Math.min(...by) - a.rect[3]);
+    if (gx <= gap && gy <= gap) parent[find(j)] = find(i);
+  }
+  const groups = new Map(); flat.forEach((f, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(f); });
+  const screens = [];
+  for (const members of groups.values()) {
+    const n = members.reduce((a, f) => a + f.pts.length, 0), pts = new Float32Array(n); let k = 0;
+    members.forEach(f => { pts.set(f.pts, k); k += f.pts.length; });
+    // average the members' normals for the frame (more stable than one big PCA across a curved/segmented wall)
+    const avg = norm(members.reduce((a, f) => { const sgn = dot(f.n, members[0].n) < 0 ? -1 : 1; return [a[0] + sgn * f.n[0], a[1] + sgn * f.n[1], a[2] + sgn * f.n[2]]; }, [0, 0, 0]));
+    const g = measure(pts, screenFrame(avg));
+    // source triangles of the members (metres, Y up), kept for the preview and the front-face mode
+    const pos = [], ind = [], map = new Map();
+    for (const f of members) { const o = m.objects[f.oi];
+      for (let t = o.f0 * 3; t < o.f1 * 3; t++) { const v = T[t]; let r = map.get(v); if (r === undefined) { r = pos.length / 3; map.set(v, r); pos.push(W[v * 3], W[v * 3 + 1], W[v * 3 + 2]); } ind.push(r); } }
+    const c = [0, 1, 2].map(i => g.r[i] * (g.rect[0] + g.rect[1]) / 2 + g.u[i] * (g.rect[2] + g.rect[3]) / 2 + g.n[i] * g.front);
+    const cls = members.map(f => f.cls).sort((a, b) => members.filter(f => f.cls === b).length - members.filter(f => f.cls === a).length)[0];
+    screens.push({ key: `${c.map(v => Math.round(v * 20)).join('_')}_${Math.round(g.w * 20)}x${Math.round(g.h * 20)}`, cls, objects: members.length, center: c,
+      n: g.n, u: g.u, r: g.r, rect: g.rect, front: g.front, depth: g.depth, w: g.w, h: g.h, tris: ind.length / 3,
+      positions: new Float32Array(pos), indices: new Uint32Array(ind) });
+  }
+  // stable, readable order: left to right as seen from the audience, then top to bottom
+  screens.sort((a, b) => (Math.round(b.center[1] * 2) - Math.round(a.center[1] * 2)) || (a.center[0] - b.center[0]));
+  return screens;
+}
+
 /* ---------- export ---------- */
 function fmt(v, d) { let s = v.toFixed(d); if (s.indexOf('.') >= 0) { s = s.replace(/0+$/, ''); if (s.endsWith('.')) s = s.slice(0, -1); } return s === '-0' ? '0' : s; }
 function objText(meshes, { decimals = 3, normals = 'none', header = '' } = {}) {
@@ -271,6 +373,10 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typ
           positions: r.positions ? r.positions.slice() : null, indices: r.indices ? r.indices.slice() : null }));
         const tr = []; meshes.forEach(m => { if (m.positions) tr.push(m.positions.buffer, m.indices.buffer); });
         post({ type: 'built', ms: Date.now() - t0, meshes }, tr);
+      } else if (d.type === 'detect') {
+        const t0 = Date.now(); const screens = detectScreens(model, d.opts);
+        const tr = []; screens.forEach(s => tr.push(s.positions.buffer, s.indices.buffer));
+        post({ type: 'detected', ms: Date.now() - t0, screens }, tr);
       } else if (d.type === 'export') {
         const files = [];
         const kept = result.filter(r => r.indices && r.indices.length);
@@ -281,4 +387,4 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typ
     } catch (err) { post({ type: 'error', message: err && err.message || String(err) }); }
   };
 }
-if (typeof module === 'object' && module.exports) module.exports = { createParser, summarise, processModel, objText };
+if (typeof module === 'object' && module.exports) module.exports = { createParser, summarise, processModel, objText, detectScreens, screenFrame, measure };
