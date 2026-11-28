@@ -60,8 +60,15 @@ ipcMain.handle('save', async (_e, { name, data }) => {
 ipcMain.handle('saveMany', async (_e, { files }) => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose a folder for the exported files', properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths[0]) return null;
-  for (const f of files) await fs.writeFile(path.join(r.filePaths[0], f.name), typeof f.data === 'string' ? f.data : Buffer.from(f.data));
-  shell.showItemInFolder(path.join(r.filePaths[0], files[0].name));
+  const root = path.resolve(r.filePaths[0]);
+  for (const f of files) {
+    // names may contain one sub-folder per source file ("Show_A/Show_A_Video_1.obj"); never write outside the chosen folder
+    const dest = path.resolve(root, f.name);
+    if (!dest.startsWith(root + path.sep)) continue;
+    await fs.mkdir(path.dirname(dest), { recursive: true });
+    await fs.writeFile(dest, typeof f.data === 'string' ? f.data : Buffer.from(f.data));
+  }
+  shell.showItemInFolder(path.resolve(root, files[0].name));
   return r.filePaths[0];
 });
 
@@ -87,10 +94,10 @@ async function openFiles(filters) {
   if (small.length) win.webContents.send('files', small);
 }
 async function openScreensObj() {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'OBJ model', extensions: ['obj'] }] });
-  if (r.canceled || !r.filePaths[0]) return;
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'OBJ model', extensions: ['obj'] }] });
+  if (r.canceled || !r.filePaths.length) return;
   win.webContents.send('cmd', 'modScreens');
-  await streamObj(r.filePaths[0]);
+  for (const p of r.filePaths) await streamObj(p); // one file after another; each becomes its own source in Screens
 }
 async function openStageObj() {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'OBJ model', extensions: ['obj'] }] });
@@ -108,7 +115,7 @@ const template = [
     { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => openFiles([{ name: 'PXLBuilder, Resolume, GDTF, OBJ', extensions: ['json', 'xml', 'gdtf', 'obj'] }]) },
     { type: 'separator' },
     { label: 'Import Vectorworks OBJ into Stage…', accelerator: 'CmdOrCtrl+I', click: () => openStageObj() },
-    { label: 'Import Vectorworks OBJ into Screens…', accelerator: 'CmdOrCtrl+Shift+I', click: () => openScreensObj() },
+    { label: 'Import Vectorworks OBJs into Screens…', accelerator: 'CmdOrCtrl+Shift+I', click: () => openScreensObj() },
     { label: 'Import Resolume Advanced Output…', click: () => openFiles([{ name: 'Resolume XML', extensions: ['xml'] }]) },
     { label: 'Import GDTF…', accelerator: 'CmdOrCtrl+Shift+G', click: () => openFiles([{ name: 'GDTF', extensions: ['gdtf'] }]) },
     { label: 'Load OBJ…', click: () => openFiles([{ name: 'OBJ', extensions: ['obj'] }]) },
