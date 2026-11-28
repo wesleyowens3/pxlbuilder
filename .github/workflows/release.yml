@@ -18,7 +18,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,12 +34,12 @@ jobs:
   mac:
     needs: version
     if: needs.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       HAS_CERT: ${{ secrets.MAC_CERT_P12 != '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: node build.js
@@ -72,7 +72,7 @@ jobs:
           V=$(node -p "require('./package.json').version")
           ditto -c -k --sequesterRsrc --keepParent release/PXLBuilder-darwin-arm64/PXLBuilder.app "PXLBuilder-$V-mac-apple-silicon.zip"
           ditto -c -k --sequesterRsrc --keepParent release/PXLBuilder-darwin-x64/PXLBuilder.app "PXLBuilder-$V-mac-intel.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: mac, path: 'PXLBuilder-*.zip' }
 
   windows:
@@ -80,8 +80,8 @@ jobs:
     if: needs.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: node build.js
@@ -91,7 +91,7 @@ jobs:
         run: |
           $v = node -p "require('./package.json').version"
           Compress-Archive -Path release/PXLBuilder-win32-x64/* -DestinationPath "PXLBuilder-$v-windows-x64.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: windows, path: 'PXLBuilder-*.zip' }
 
   publish:
@@ -99,7 +99,7 @@ jobs:
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with: { path: dist, merge-multiple: true }
       - name: Create release
         env:
