@@ -27,9 +27,9 @@ choose *More info → Run anyway*.
 
 ## Releasing a new version
 
-1. Bump `version` in `package.json` and commit.
-2. Tag and push: `git tag v1.2.0 && git push origin v1.2.0`.
-3. The **Release** workflow builds macOS (Apple Silicon + Intel) and Windows and publishes them as a GitHub release.
+1. Bump `version` in `package.json` (e.g. `1.2.0`) and push to `main`.
+2. The **Release** workflow sees that `v1.2.0` has no release yet, builds macOS (Apple Silicon + Intel) and Windows,
+   and publishes them as release `v1.2.0`. Pushes that don't change the version build nothing.
 
 Run the workflow by hand from the Actions tab for test builds (attached to the run, not published).
 
