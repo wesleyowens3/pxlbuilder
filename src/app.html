@@ -194,7 +194,7 @@ tr.gap td{color:var(--mute)} tr.dup td{color:var(--bad)}
     <div class="sec">
       <div class="lbl">Project</div>
       <div class="row"><label>Project name<input type="text" id="projName"></label></div>
-      <div class="drop" id="drop">Drop a project .json, Resolume .xml, .gdtf or .obj</div>
+      <div class="drop" id="drop">Drop a project .json, xLights networks .xml, Resolume .xml, .gdtf or .obj</div>
       <div class="row">
         <label class="file">Open…<input type="file" id="file" accept=".json,.xml,.obj,.gdtf" multiple></label>
         <button id="saveProj">Save project</button>
@@ -439,7 +439,7 @@ const F = id => S.fixtures.find(f=>f.id===id);
 
 /* ================= addressing ================= */
 function ppuOf(t){ return t.ppu>0 ? t.ppu : Math.floor(512/t.cpp); }
-const isBlock=t=>!!(t.cells||t.head||t.gap||t.tail);
+const isBlock=t=>!!((t.cells&&!t.tape)||t.head||t.gap||t.tail);
 function footprint(t){ if(t.cells) return t.footprint; const n=t.cols*t.rows; return (t.head||0)+n*t.cpp+(n-1)*(t.gap||0)+(t.tail||0); }
 function cellCount(t){ return t.cells?t.cells.length:t.cols*t.rows; }
 function cellOf(i,t){
@@ -740,7 +740,7 @@ function alignSel(kind){
 
 /* ================= library + inspector ================= */
 let gdtfPending=null;
-function fmtLabel(t){ if(t.cells) return `${t.footprint} ch`; const f=FORMATS.find(x=>x[0]===t.fmt); return f&&t.fmt!=='custom'?f[1]:`${t.cpp} ch`; }
+function fmtLabel(t){ if(t.cells&&t.tape) return 'RGB'; if(t.cells) return `${t.footprint} ch`; const f=FORMATS.find(x=>x[0]===t.fmt); return f&&t.fmt!=='custom'?f[1]:`${t.cpp} ch`; }
 function renderLib(){
   const used=id=>S.fixtures.filter(f=>f.type===id).length;
   const cur=editType || (sel.length===1 ? F(sel[0])?.type : null);
@@ -759,6 +759,9 @@ function typeForm(t){
   const head=`<div class="sec"><div class="lbl">Fixture type${n?` · used by ${n}`:''}</div>
     <div class="row"><label>Name<input type="text" id="t_name" value="${esc(t.name)}"></label></div>`;
   const foot=`<div class="row"><button class="sm" id="t_add">Place one</button><button class="sm" id="t_dup">Duplicate type</button><button class="sm danger" id="t_del" ${n?'disabled title="Remove its fixtures first"':''}>Delete type</button></div></div>`;
+  if(t.cells&&t.tape){
+    return head+`<div class="calc">Custom wiring from a pasted grid<br>${t.cells.length} pixels · ${t.cols} × ${t.rows} · RGB<br>Pixel tape: fills each universe (${ppuOf(t)} px), then continues on the next.</div>`+foot;
+  }
   if(t.cells){
     const sizes=[...new Set(t.cells.map(c=>c.n))].join(', ');
     return head+`<div class="calc">From GDTF${t.mfr?`: <b>${esc(t.mfr)}</b>`:''}<br>Mode <b>${esc(t.mode||'')}</b><br>${t.cells.length} cells · ${sizes} ch each · footprint <b>${t.footprint} ch</b><br>Cell starts: ${t.cells.slice(0,8).map(c=>'+'+c.off).join(' ')}${t.cells.length>8?' …':''}</div>
@@ -783,6 +786,7 @@ function gdtfPanel(){
 function renderInsp(){
   renderLib(); $('apSel').disabled=sel.length<1;
   const el=$('insp'); let h='';
+  if(xlPending) h+=xlPanel();
   if(gdtfPending) h+=gdtfPanel();
   if(sel.length===1){
     const f=F(sel[0]), t=T(f.type);
@@ -859,6 +863,130 @@ $('insp').addEventListener('click',e=>{
   if(id==='t_add'&&t) addFixture(t.id);
   if(id==='t_dup'&&t){ const c=JSON.parse(JSON.stringify(t)); c.id='t-'+uid(); c.name=t.name+' copy'; S.types.push(c); editType=c.id; sel=[]; commit(); renderInsp(); }
   if(id==='t_del'&&t){ S.types=S.types.filter(x=>x.id!==t.id); editType=null; commit(); renderInsp(); }
+});
+
+/* ================= xLights import (DMX Screens) ================= */
+// Reads xlights_networks.xml: controllers, their E1.31 / Art-Net universes, and the branch names in each output's description
+// ("First Branch:TT1-TT4, Branch Count:4"). Each branch becomes a fixture in its ring's row on the raster.
+let xlPending=null;
+function parseXlightsNetworks(text){
+  const doc=new DOMParser().parseFromString(text,'application/xml');
+  if(doc.querySelector('parsererror')) throw new Error('XML could not be parsed');
+  const ctrls=[...doc.getElementsByTagName('Controller')];
+  if(!ctrls.length) throw new Error('no controllers in this xLights networks file');
+  const outputs=[];
+  for(const c of ctrls){
+    if((c.getAttribute('ActiveState')||'Active')!=='Active') continue;
+    const nets=[...c.getElementsByTagName('network')].map(n=>({u:+(n.getAttribute('BaudRate')||0),ch:+(n.getAttribute('MaxChannels')||0)})).filter(n=>n.ch>0);
+    if(!nets.length) continue;
+    const name=c.getAttribute('Name')||'', desc=c.getAttribute('Description')||'';
+    const chans=nets.reduce((a,n)=>a+n.ch,0), px=Math.floor(chans/3);
+    const m=desc.match(/First Branch:\s*([A-Za-z]+)\s*-?\s*(\d+)/i), bc=desc.match(/Branch Count:\s*(\d+)/i);
+    const consecutive=nets.every((n,i)=>i===0||n.u===nets[i-1].u+1);
+    outputs.push({name,desc,ip:c.getAttribute('IP')||'',proto:c.getAttribute('Protocol')||'',nets,chans,px,consecutive,
+      ppu:Math.floor(nets[0].ch/3), branches:m?{ring:m[1].toUpperCase(),from:+m[2],count:bc?+bc[1]:1}:null});
+  }
+  const rings=[];
+  for(const o of outputs){ if(!o.branches) continue;
+    let r=rings.find(x=>x.name===o.branches.ring); if(!r){ r={name:o.branches.ring,branches:[]}; rings.push(r); }
+    const per=Math.floor(o.px/o.branches.count);
+    for(let k=0;k<o.branches.count;k++) r.branches.push({num:o.branches.from+k,out:o,offPx:k*per,px:per}); }
+  rings.forEach(r=>r.branches.sort((a,b)=>a.num-b.num));
+  return {computer:doc.documentElement.getAttribute('computer')||'',outputs,rings,other:outputs.filter(o=>!o.branches)};
+}
+// universe + channel of a pixel on an output, walking its universes the way xLights fills them
+function xlAddress(out,px){ let p=px; for(const n of out.nets){ const cap=Math.floor(n.ch/3); if(p<cap) return {u:n.u,ch:p*3+1}; p-=cap; } const l=out.nets.at(-1); return {u:l.u,ch:1}; }
+// pasted branch grid (copied from a spreadsheet): numbers are the pixel order, position is where the pixel sits
+function xlParseGrid(text){
+  const rows=text.replace(/\r/g,'').split('\n').map(l=>l.split(/[\t,;]| {2,}/).map(s=>s.trim())).filter(r=>r.some(v=>v!==''));
+  if(!rows.length) return null;
+  // keep the first block of numbers: stop a row at its first empty cell after a number
+  const grid=rows.map(r=>{ const out=[]; let started=false; for(const v of r){ if(v===''){ if(started) break; else continue; } if(!/^\d+$/.test(v)) { if(started) break; else continue; } started=true; out.push(+v); } return out; }).filter(r=>r.length);
+  const cols=Math.max(...grid.map(r=>r.length)), nrows=grid.length, cells=[];
+  grid.forEach((r,y)=>r.forEach((v,x)=>cells.push({v,nx:(x+.5)/cols,ny:(y+.5)/nrows})));
+  const vals=cells.map(c=>c.v).sort((a,b)=>a-b);
+  if(vals.some((v,i)=>v!==i+vals[0])) throw new Error('the grid must number every pixel once, without gaps');
+  cells.sort((a,b)=>a.v-b.v);
+  return {cols,rows:nrows,cells:cells.map((c,i)=>({nx:+c.nx.toFixed(5),ny:+c.ny.toFixed(5),off:i*3,n:3}))};
+}
+function xlDefaults(X){
+  const px=X.rings[0]?.branches[0]?.px||200;
+  const cols=px===200?8:Math.max(1,Math.round(Math.sqrt(px/3))), rows=Math.max(1,Math.round(px/cols));
+  const wiring={}, include={}; X.rings.forEach((r,i)=>{ wiring[r.name]=i===0&&X.rings.length>1&&/^T/i.test(r.name)?'top':'std'; include[r.name]=true; });
+  return {cols,rows,wiring,include,layout:'stretch',renumber:false,startU:1,other:false,grid:'',gridParsed:null};
+}
+function xlBuild(X,o){
+  const rings=X.rings.filter(r=>o.include[r.name]);
+  if(!rings.length) throw new Error('include at least one ring');
+  const types=[], typeFor=(px,wiring)=>{
+    const key=wiring==='custom'?'custom':`${px}`; let t=types.find(x=>x.key===key); if(t) return t.t;
+    if(wiring==='custom'){ if(!o.gridParsed) throw new Error('paste a branch grid for the rings set to Custom'); if(o.gridParsed.cells.length!==px) throw new Error(`the pasted grid has ${o.gridParsed.cells.length} pixels but each branch has ${px}`);
+      t={id:'t-'+uid(),name:`xLights branch · custom ${o.gridParsed.cols}×${o.gridParsed.rows}`,cols:o.gridParsed.cols,rows:o.gridParsed.rows,fmt:'rgb',cpp:3,order:'rows',ppu:X.outputs[0].ppu,cells:o.gridParsed.cells,tape:true,footprint:px*3}; }
+    else { const cols=o.cols, rows=Math.max(1,Math.round(px/cols));
+      t={id:'t-'+uid(),name:`xLights branch ${cols}×${rows}`,cols,rows,fmt:'rgb',cpp:3,order:'cols-snake',ppu:X.outputs[0].ppu}; }
+    types.push({key,t}); return t; };
+  // universes: as in xLights, or renumbered from a start universe in the order they first appear
+  const umap=new Map(); if(o.renumber){ let n=o.startU; for(const out of X.outputs) for(const net of out.nets) if(!umap.has(net.u)) umap.set(net.u,n++); }
+  const U=u=>o.renumber?umap.get(u):u;
+  const cell=t=>t.cells?{c:t.cols,r:t.rows}:{c:t.cols,r:t.rows};
+  const widths=rings.map(r=>r.branches.reduce((a,b)=>a+cell(typeFor(b.px,o.wiring[r.name])).c,0));
+  const W=Math.max(...widths), fixtures=[]; let y=0;
+  rings.forEach((r,ri)=>{
+    const n=r.branches.length, rowH=Math.max(...r.branches.map(b=>cell(typeFor(b.px,o.wiring[r.name])).r));
+    r.branches.forEach((b,j)=>{
+      const t=typeFor(b.px,o.wiring[r.name]), cw=cell(t).c, a=xlAddress(b.out,b.offPx);
+      const x=o.layout==='stretch'?j*W/n:(o.layout==='centre'?(W-widths[ri])/2:0)+j*cw, w=o.layout==='stretch'?W/n:cw;
+      fixtures.push({id:uid(),name:`${r.name}-${b.num}`,type:t.id,x:r2(x),y,w:r2(w),h:cell(t).r,rot:0,u:U(a.u),ch:a.ch,flipH:false,flipV:o.wiring[r.name]==='top',on:true,xl:{out:b.out.name}});
+    });
+    y+=rowH;
+  });
+  if(o.other) for(const out of X.other){ // outputs without branch info (e.g. a star): one strip each, full width
+    const t={id:'t-'+uid(),name:`${out.name} strip ${out.px}×1`,cols:out.px,rows:1,fmt:'rgb',cpp:3,order:'rows',ppu:out.ppu}; types.push({key:'o'+out.name,t});
+    const a=xlAddress(out,0); fixtures.push({id:uid(),name:out.name,type:t.id,x:0,y,w:W,h:1,rot:0,u:U(a.u),ch:a.ch,flipH:false,flipV:false,on:true}); y+=1; }
+  return {name:X.computer?`xLights · ${X.computer}`:'xLights import',raster:{w:Math.ceil(W),h:y},snap:1,fill:'raster',types:types.map(x=>x.t),fixtures};
+}
+function xlPanel(){
+  const P=xlPending, X=P.X, o=P.opt;
+  const nb=X.rings.reduce((a,r)=>a+r.branches.length,0), px=X.rings.reduce((a,r)=>a+r.branches.reduce((s,b)=>s+b.px,0),0);
+  const warn=[]; X.outputs.forEach(out=>{ if(!out.consecutive) warn.push(`${out.name}: its universes are not consecutive; branches that cross a universe boundary may be wrong.`);
+    if(out.branches&&out.px%out.branches.count) warn.push(`${out.name}: ${out.px} pixels do not split evenly into ${out.branches.count} branches.`); });
+  const anyCustom=X.rings.some(r=>o.wiring[r.name]==='custom');
+  return `<div class="sec"><div class="lbl">xLights import</div><h3>${esc(P.name)}</h3>
+    <div class="calc">${X.outputs.length} outputs · ${new Set(X.outputs.map(x=>x.ip)).size} controllers · ${X.rings.length} rings · ${nb} branches · ${px.toLocaleString()} pixels</div>
+    <div class="lib">${X.rings.map(r=>`<div class="libitem"><div class="meta"><b>${esc(r.name)} · ${r.branches.length} branch${r.branches.length>1?'es':''}</b><span>${r.branches[0].px} px each · ${esc([...new Set(r.branches.map(b=>b.out.name))].join(', '))}</span></div>
+      <select data-xlw="${esc(r.name)}" aria-label="Wiring for ring ${esc(r.name)}" style="width:auto"><option value="std" ${o.wiring[r.name]==='std'?'selected':''}>Std branch</option><option value="top" ${o.wiring[r.name]==='top'?'selected':''}>Top branch</option><option value="custom" ${o.wiring[r.name]==='custom'?'selected':''}>Custom grid</option></select>
+      <input type="checkbox" data-xli="${esc(r.name)}" ${o.include[r.name]?'checked':''} aria-label="Include ring ${esc(r.name)}"></div>`).join('')}</div>
+    <div class="note">Std branch: pixel 1 top-left, snaking down and up the columns. Top branch: pixel 1 bottom-left.</div>
+    <div class="row">${num('xl_cols','Columns per branch',o.cols,'min="1"')}${num('xl_rows','Rows per branch',o.rows,'min="1"')}</div>
+    ${anyCustom?`<div class="row"><label>Custom branch grid (paste from your spreadsheet)<textarea id="xl_grid" rows="6" style="width:100%;font-family:var(--mono);font-size:12px;background:var(--field);color:var(--ink);border:1px solid var(--line)" placeholder="1&#9;50&#9;51&#9;100…">${esc(o.grid)}</textarea></label></div>
+      <div class="note" id="xl_gridnote">${o.gridParsed?`${o.gridParsed.cells.length} pixels, ${o.gridParsed.cols} × ${o.gridParsed.rows}.`:'Copy one branch block from Excel (the numbers only) and paste it here.'}</div>`:''}
+    <div class="row"><label>Layout<select id="xl_layout"><option value="stretch" ${o.layout==='stretch'?'selected':''}>Stretch every ring to full width</option><option value="centre" ${o.layout==='centre'?'selected':''}>1 px per pixel, centred</option><option value="left" ${o.layout==='left'?'selected':''}>1 px per pixel, left</option></select></label></div>
+    <div class="row"><label>Universes<select id="xl_renum"><option value="keep" ${!o.renumber?'selected':''}>As in xLights (${X.outputs[0]?.nets[0]?.u}…)</option><option value="renum" ${o.renumber?'selected':''}>Renumber from…</option></select></label>${o.renumber?num('xl_startU','Start',o.startU,'min="1"'):''}</div>
+    ${X.other.length?`<label class="chk"><input type="checkbox" id="xl_other" ${o.other?'checked':''}> Add ${esc(X.other.map(x=>`${x.name} (${x.px} px)`).join(', '))} as a strip on its own row</label>`:''}
+    ${warn.map(w=>`<div class="note" style="color:var(--warn)">! ${esc(w)}</div>`).join('')}
+    <div class="row"><button class="primary" id="xl_build">Build DMX table</button><button class="sm" id="xl_cancel">Close</button></div>
+    <div class="note">Building replaces the current DMX project. Undo brings it back.</div></div>`;
+}
+$('insp').addEventListener('change',e=>{
+  if(!xlPending) return; const o=xlPending.opt, t=e.target;
+  if(t.dataset.xlw){ o.wiring[t.dataset.xlw]=t.value; }
+  else if(t.dataset.xli){ o.include[t.dataset.xli]=t.checked; }
+  else if(t.id==='xl_cols'){ o.cols=Math.max(1,Math.round(+t.value||8)); const px=xlPending.X.rings[0]?.branches[0]?.px||200; o.rows=Math.max(1,Math.round(px/o.cols)); }
+  else if(t.id==='xl_rows'){ o.rows=Math.max(1,Math.round(+t.value||25)); }
+  else if(t.id==='xl_layout') o.layout=t.value;
+  else if(t.id==='xl_renum') o.renumber=t.value==='renum';
+  else if(t.id==='xl_startU') o.startU=Math.max(1,Math.round(+t.value||1));
+  else if(t.id==='xl_other') o.other=t.checked;
+  else if(t.id==='xl_grid'){ o.grid=t.value; try{ o.gridParsed=xlParseGrid(o.grid); }catch(err){ o.gridParsed=null; toast('Grid: '+err.message); } }
+  else return;
+  renderInsp();
+});
+$('insp').addEventListener('click',e=>{
+  if(!xlPending) return; const b=e.target.closest('button'); if(!b) return;
+  if(b.id==='xl_cancel'){ xlPending=null; renderInsp(); }
+  if(b.id==='xl_build'){ try{ const p=xlBuild(xlPending.X,xlPending.opt); xlPending=null; pushReplace(p);
+      const unis=new Set(); PX.forEach(q=>unis.add(q.u)); toast(`Built ${p.fixtures.length} fixtures on a ${p.raster.w}×${p.raster.h} raster across ${unis.size} universes`); }
+    catch(err){ toast('Could not build: '+err.message); } }
 });
 
 /* ================= auto-patch ================= */
@@ -1094,6 +1222,8 @@ async function handleFiles(files){
     try{
       if(/\.obj$/i.test(f.name)) loadObj(f.name,txt);
       else if(/\.gdtf$/i.test(f.name)||(/\.xml$/i.test(f.name)&&/<GDTF[\s>]/.test(txt))){ gdtfPending=await readGdtf(f); sel=[]; editType=null; renderInsp(); toast(`${gdtfPending.name}: pick a mode on the right`); }
+      else if(/\.xml$/i.test(f.name)&&/<Networks[\s>]/.test(txt)){ const X=parseXlightsNetworks(txt); if(MOD!=='dmx') setModule('dmx'); xlPending={name:f.name,X,opt:xlDefaults(X)}; sel=[]; editType=null; gdtfPending=null; renderInsp(); toast(`${f.name}: ${X.rings.length} rings found. Check them on the right, then build.`); }
+      else if(/\.xml$/i.test(f.name)&&/<xrgb[\s>]/.test(txt)){ toast(`${f.name} is the xLights layout file. Open xlights_networks.xml from the same show folder.`); }
       else if(/\.xml$/i.test(f.name)){ const p=importResolume(txt,f.name); pushReplace(p); toast(`Imported ${p.fixtures.length} slices from ${f.name}`); }
       else if(/\.json$/i.test(f.name)){ const p=JSON.parse(txt); if(!validProject(p)) throw new Error('not a PXLBuilder project file'); pushReplace(p); toast(`Opened ${f.name}`); }
       else toast(`${f.name}: open a project .json, Resolume .xml, .gdtf or .obj`);

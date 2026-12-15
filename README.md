@@ -13,7 +13,10 @@ disguise prep tools by PXLBOX.
   3D view with a test pattern, and export per-screen or combined OBJs with UVs, plus the raster test pattern (.png) and a layout sheet (.csv).
   Screens sit a few millimetres in front of their cabinets (5 mm by default) so they never z-fight with the Stage export.
 - **DMX Screens** — lay out pixel fixtures on a raster, patch them, and export a disguise DMX table (`x,y,universe,channel`).
-  Imports Resolume Advanced Output (Lumiverse) XML, GDTF fixtures and OBJ meshes.
+  Imports Resolume Advanced Output (Lumiverse) XML, GDTF fixtures and OBJ meshes, and builds a whole table from
+  **xLights** `xlights_networks.xml`: each output's description (`First Branch:TT1-TT4, Branch Count:4`) becomes branches,
+  rings become rows, and every pixel gets the universe and channel xLights uses. Branch wiring: Std (pixel 1 top-left),
+  Top (pixel 1 bottom-left) or a custom grid pasted from a spreadsheet.
 
 Reference result (663 MB Vectorworks 2016 OBJ, 7.8M triangles, 4 classes): 424k triangles, 11 MB across 4 files on the
 Balanced preset, about 8 s to load and optimise.
