@@ -17,6 +17,8 @@ disguise prep tools by PXLBOX.
   **xLights** `xlights_networks.xml`: each output's description (`First Branch:TT1-TT4, Branch Count:4`) becomes branches,
   rings become rows, and every pixel gets the universe and channel xLights uses. Branch wiring: Std (pixel 1 top-left),
   Top (pixel 1 bottom-left) or a custom grid pasted from a spreadsheet.
+  Double-click a fixture to move its strips (columns or rows of pixels) one by one; the fixture stays one group
+  and its patch does not change.
 
 Reference result (663 MB Vectorworks 2016 OBJ, 7.8M triangles, 4 classes): 424k triangles, 11 MB across 4 files on the
 Balanced preset, about 8 s to load and optimise.

@@ -433,7 +433,7 @@ function commit(){
 function keepModules(){ const k={stage:S.stage,screens:S.screens}; return ()=>{ if(k.stage) S.stage=k.stage; if(k.screens) S.screens=k.screens; lastSnap=JSON.stringify(S); }; }
 function undo(){ if(typeof MOD!=='undefined'&&MOD!=='dmx') return; if(!undoStack.length) return; const back=keepModules(); redoStack.push(lastSnap); S=JSON.parse(undoStack.pop()); back(); afterHistory(); toast('Undo'); }
 function redo(){ if(typeof MOD!=='undefined'&&MOD!=='dmx') return; if(!redoStack.length) return; const back=keepModules(); undoStack.push(lastSnap); S=JSON.parse(redoStack.pop()); back(); afterHistory(); toast('Redo'); }
-function afterHistory(){ sel=sel.filter(id=>S.fixtures.some(f=>f.id===id)); if(editType&&!S.types.some(t=>t.id===editType)) editType=null; save(); syncControls(); refresh(); }
+function afterHistory(){ if(stripEdit&&!S.fixtures.some(f=>f.id===stripEdit)){ stripEdit=null; stripSel=null; } sel=sel.filter(id=>S.fixtures.some(f=>f.id===id)); if(editType&&!S.types.some(t=>t.id===editType)) editType=null; save(); syncControls(); refresh(); }
 const T = id => S.types.find(t=>t.id===id);
 const F = id => S.fixtures.find(f=>f.id===id);
 
@@ -451,9 +451,18 @@ function cellOf(i,t){
 function cellsOf(t){
   if(t.cells) return t.cells;
   const n=t.cols*t.rows, stride=t.cpp+(t.gap||0), out=new Array(n);
-  for(let i=0;i<n;i++){ const [c,r]=cellOf(i,t); out[i]={nx:(c+.5)/t.cols,ny:(r+.5)/t.rows,off:(t.head||0)+i*stride,n:t.cpp}; }
+  const byCol=t.order.startsWith('cols');
+  for(let i=0;i<n;i++){ const [c,r]=cellOf(i,t); out[i]={nx:(c+.5)/t.cols,ny:(r+.5)/t.rows,off:(t.head||0)+i*stride,n:t.cpp,s:byCol?c:r}; }
   return out;
 }
+/* ---------- strips: a fixture keeps its grouping, but each strip (column or row of pixels) can be moved on its own ---------- */
+let stripEdit=null, stripSel=null, stripHover=null;
+const stripCache=new WeakMap();
+function stripIndex(t,cell){ if(cell.s!==undefined) return cell.s; if(!t.cells) return 0;
+  let m=stripCache.get(t.cells); if(!m){ const xs=[...new Set(t.cells.map(c=>Math.round(c.nx*1e4)))].sort((a,b)=>a-b); m=new Map(xs.map((v,k)=>[v,k])); stripCache.set(t.cells,m); }
+  return m.get(Math.round(cell.nx*1e4))||0; }
+function stripCount(t){ if(!t.cells) return t.order.startsWith('cols')?t.cols:t.rows; return new Set(t.cells.map(c=>Math.round(c.nx*1e4))).size; }
+const stripsMoved=f=>f.strips?Object.values(f.strips).filter(o=>o&&(o[0]||o[1])).length:0;
 function frame(f){ const rad=(f.rot||0)*Math.PI/180; return {cs:Math.cos(rad),sn:Math.sin(rad),cx:f.x+f.w/2,cy:f.y+f.h/2,rad}; }
 function toWorld(f,lx,ly,fr=frame(f)){ return [fr.cx+lx*fr.cs-ly*fr.sn, fr.cy+lx*fr.sn+ly*fr.cs]; }
 function toLocal(f,x,y,fr=frame(f)){ const dx=x-fr.cx, dy=y-fr.cy; return [dx*fr.cs+dy*fr.sn, -dx*fr.sn+dy*fr.cs]; }
@@ -462,13 +471,14 @@ function fixturePixels(f,t){
   const c0=f.ch, cap1=Math.max(0,Math.min(Math.floor((513-c0)/cpp), ppu-Math.floor((c0-1)/cpp)));
   for(let i=0;i<cells.length;i++){
     const cell=cells[i]; let nx=cell.nx, ny=cell.ny; if(f.flipH) nx=1-nx; if(f.flipV) ny=1-ny;
-    const lx=(nx-.5)*f.w, ly=(ny-.5)*f.h; let u=0,ch=0;
+    const s=stripIndex(t,cell), so=f.strips&&f.strips[s];
+    const lx=(nx-.5)*f.w+(so?so[0]:0), ly=(ny-.5)*f.h+(so?so[1]:0); let u=0,ch=0;
     if(f.u>0){
       if(block){ const abs=f.ch-1+cell.off; u=f.u+Math.floor(abs/512); ch=abs%512+1; }
       else if(i<cap1){u=f.u;ch=c0+i*cpp}else{const j=i-cap1;u=f.u+1+Math.floor(j/ppu);ch=(j%ppu)*cpp+1}
     }
     const [fx,fy]=toWorld(f,lx,ly,fr);
-    out.push({fx,fy,lx,ly,i,u,ch,cpp:cell.n||cpp,f});
+    out.push({fx,fy,lx,ly,i,s,u,ch,cpp:cell.n||cpp,f});
   }
   return out;
 }
@@ -563,7 +573,7 @@ function draw2d(){
   g.textAlign='left'; g.textBaseline='top';
   const selSet=new Set(sel);
   for(const f of S.fixtures){
-    const t=T(f.type), px=info.pxBy[f.id]||[], a=f.on?1:.35, Wd=f.w*s, Ht=f.h*s, fr=frame(f);
+    const t=T(f.type), px=info.pxBy[f.id]||[], a=(f.on?1:.35)*(stripEdit&&stripEdit!==f.id?.3:1), Wd=f.w*s, Ht=f.h*s, fr=frame(f);
     g.save(); g.translate(sx(fr.cx),sy(fr.cy)); g.rotate(fr.rad);
     g.fillStyle=pxColor({u:f.u,f},.10*a); g.fillRect(-Wd/2,-Ht/2,Wd,Ht); g.restore();
     const cw=Wd/(t.cols||1), chh=Ht/(t.rows||1), d=Math.max(1,Math.min(cw,chh)*.72);
@@ -586,12 +596,36 @@ function draw2d(){
       else g.fillText(`${lab} · ${addr}`,X,Y-2); }
     g.restore(); g.textBaseline='top';
   }
-  if(sel.length===1){ const f=F(sel[0]); if(f){
+  if(stripEdit){ const f=F(stripEdit); if(f) drawStrips(f); }
+  if(sel.length===1&&!stripEdit){ const f=F(sel[0]); if(f){
     const [rx,ry,tx,ty]=rotHandle(f); g.strokeStyle='#3d9bff'; g.lineWidth=1.5; g.beginPath(); g.moveTo(tx,ty); g.lineTo(rx,ry); g.stroke();
     g.fillStyle='#fff'; g.beginPath(); g.arc(rx,ry,5,0,Math.PI*2); g.fill(); g.stroke();
     corners(f).forEach(([hx,hy])=>{ g.fillStyle='#fff'; g.fillRect(hx-4,hy-4,8,8); g.strokeRect(hx-4,hy-4,8,8); }); } }
   if(marquee){ g.fillStyle='rgba(61,155,255,.12)'; g.strokeStyle='#3d9bff'; g.lineWidth=1; const {x0,y0,x1,y1}=marquee; g.fillRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0)); g.strokeRect(Math.min(x0,x1)+.5,Math.min(y0,y1)+.5,Math.abs(x1-x0),Math.abs(y1-y0)); }
 }
+function drawStrips(f){
+  const px=info.pxBy[f.id]||[], groups=new Map(); px.forEach(p=>{ if(!groups.has(p.s)) groups.set(p.s,[]); groups.get(p.s).push(p); });
+  g.save(); g.font='10px "JetBrains Mono Variable","JetBrains Mono",monospace'; g.textBaseline='bottom'; g.textAlign='center';
+  for(const [s,ps] of groups){ const xs=ps.map(p=>sx(p.fx)), ys=ps.map(p=>sy(p.fy)), pad=Math.max(3,V.s*.45);
+    const x0=Math.min(...xs)-pad, x1=Math.max(...xs)+pad, y0=Math.min(...ys)-pad, y1=Math.max(...ys)+pad, on=s===stripSel, hv=s===stripHover;
+    g.strokeStyle=on?'#8f8aff':hv?'#ffffff':'rgba(255,255,255,.35)'; g.lineWidth=on?2:1; g.setLineDash(on||hv?[]:[3,3]); g.strokeRect(x0,y0,x1-x0,y1-y0);
+    if(on){ g.fillStyle='rgba(143,138,255,.15)'; g.fillRect(x0,y0,x1-x0,y1-y0); }
+    if(x1-x0>12){ g.fillStyle=on?'#8f8aff':'#cfd3d8'; g.fillText(String(s+1),(x0+x1)/2,y0-2); } }
+  g.restore();
+}
+function stripAt(f,mx,my){ const px=info.pxBy[f.id]||[]; let best=null, d=Infinity;
+  for(const p of px){ const q=(sx(p.fx)-mx)**2+(sy(p.fy)-my)**2; if(q<d){ d=q; best=p; } }
+  const reach=Math.max(10,V.s*Math.min(f.w/(T(f.type).cols||1),f.h/(T(f.type).rows||1))); return best&&d<=reach*reach?best.s:null; }
+function exitStripEdit(){ if(!stripEdit) return; stripEdit=null; stripSel=null; stripHover=null; renderInsp(); draw2d(); }
+function setStrip(f,s,dx,dy){ if(!f.strips) f.strips={}; if(Math.abs(dx)<1e-6&&Math.abs(dy)<1e-6) delete f.strips[s]; else f.strips[s]=[r2(dx),r2(dy)]; if(!Object.keys(f.strips).length) delete f.strips; }
+c2d.addEventListener('dblclick',e=>{
+  const r=c2d.getBoundingClientRect(), f=hitFixture(e.clientX-r.left,e.clientY-r.top);
+  if(!f){ exitStripEdit(); return; }
+  if(stripEdit===f.id) return;
+  if(stripCount(T(f.type))<2){ toast(`${f.name} has a single strip, so there is nothing to split.`); return; }
+  stripEdit=f.id; stripSel=null; sel=[f.id]; editType=null; renderInsp(); draw2d();
+  toast(`Moving strips in ${f.name}. Drag a strip; Esc or double-click empty space when done.`);
+});
 function corners(f){ const fr=frame(f); return [['nw',-1,-1],['ne',1,-1],['se',1,1],['sw',-1,1]].map(([k,ax,ay])=>{ const [x,y]=toWorld(f,ax*f.w/2,ay*f.h/2,fr); return [sx(x),sy(y),k,ax,ay]; }); }
 function rotHandle(f){ const fr=frame(f), [tx,ty]=toWorld(f,0,-f.h/2,fr); return [sx(tx)+fr.sn*24, sy(ty)-fr.cs*24, sx(tx), sy(ty)]; }
 function worldAABB(f){ const fr=frame(f); const pts=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>toWorld(f,a*f.w/2,b*f.h/2,fr)); const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]); return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]; }
@@ -613,6 +647,9 @@ c2d.addEventListener('pointerdown',e=>{
   c2d.focus(); const r=c2d.getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top;
   c2d.setPointerCapture(e.pointerId); $('tip').style.display='none';
   if(e.button===1||e.button===2||spaceDown){ D={mode:'pan',x:e.clientX,y:e.clientY,ox:V.ox,oy:V.oy}; c2d.style.cursor='grabbing'; return; }
+  if(stripEdit){ const f=F(stripEdit), s=f?stripAt(f,mx,my):null;
+    if(s!=null){ stripSel=s; const o=(f.strips&&f.strips[s])||[0,0]; D={mode:'strip',f,s,mx,my,o:[o[0],o[1]],moved:false}; renderInsp(); draw2d(); return; }
+    exitStripEdit(); }
   if(sel.length===1){ const f=F(sel[0]);
     if(f){ const [rx,ry]=rotHandle(f); if(Math.hypot(mx-rx,my-ry)<=8){ D={mode:'rotate',f,moved:false}; return; }
       const h=corners(f).find(([hx,hy])=>Math.abs(mx-hx)<=7&&Math.abs(my-hy)<=7);
@@ -633,6 +670,9 @@ c2d.addEventListener('pointermove',e=>{
   if(D.mode==='pan'){ V.ox=D.ox+e.clientX-D.x; V.oy=D.oy+e.clientY-D.y; draw2d(); return; }
   if(D.mode==='move'){ const dx=(mx-D.mx)/V.s, dy=(my-D.my)/V.s; if(!D.moved&&Math.hypot(mx-D.mx,my-D.my)<3) return; D.moved=true;
     for(const [q,x0,y0] of D.orig){ q.x=snapV(x0+dx); q.y=snapV(y0+dy); } liveUpdate(); return; }
+  if(D.mode==='strip'){ if(!D.moved&&Math.hypot(mx-D.mx,my-D.my)<3) return; D.moved=true;
+    const f=D.f, fr=frame(f), dx=(mx-D.mx)/V.s, dy=(my-D.my)/V.s; // screen drag -> the fixture's own (rotated) axes
+    setStrip(f,D.s,snapV(D.o[0]+dx*fr.cs+dy*fr.sn),snapV(D.o[1]-dx*fr.sn+dy*fr.cs)); liveUpdate(); return; }
   if(D.mode==='rotate'){ D.moved=true; const f=D.f, fr=frame(f); let a=Math.atan2(wy(my)-fr.cy,wx(mx)-fr.cx)*180/Math.PI+90; const st=e.shiftKey?15:1; f.rot=normDeg(Math.round(a/st)*st); liveUpdate(); return; }
   if(D.mode==='resize'){ D.moved=true; const f=D.f, fr=frame(f), dx=wx(mx)-D.fx, dy=wy(my)-D.fy;
     const lx=dx*fr.cs+dy*fr.sn, ly=-dx*fr.sn+dy*fr.cs;
@@ -647,11 +687,16 @@ c2d.addEventListener('pointermove',e=>{
 c2d.addEventListener('pointerup',()=>{
   if(!D) return; const m=D.mode, moved=D.moved; D=null; c2d.style.cursor='';
   if(m==='marquee'){ marquee=null; editType=null; renderInsp(); draw2d(); }
-  else if((m==='move'||m==='resize'||m==='rotate')&&moved) commit();
+  else if((m==='move'||m==='resize'||m==='rotate'||m==='strip')&&moved){ commit(); if(m==='strip') renderInsp(); }
   else draw2d();
 });
 c2d.addEventListener('pointerleave',()=>{ $('tip').style.display='none'; if(hoverF){hoverF=null;draw2d();} });
 function hover(mx,my){
+  if(stripEdit){ const sf=F(stripEdit), s=sf?stripAt(sf,mx,my):null; if(s!==stripHover){ stripHover=s; draw2d(); }
+    c2d.style.cursor=s!=null?'move':'default'; const tip=$('tip');
+    if(s==null){ tip.style.display='none'; return; } const off=(sf.strips&&sf.strips[s])||[0,0];
+    tip.style.display='block'; tip.textContent=`${sf.name} · strip ${s+1}/${stripCount(T(sf.type))}${off[0]||off[1]?`\nmoved ${off[0]}, ${off[1]} px`:''}`;
+    tip.style.left=Math.min(mx+14,W2-200)+'px'; tip.style.top=Math.min(my+14,H2-60)+'px'; return; }
   const f=hitFixture(mx,my), tip=$('tip');
   if(f!==hoverF){ hoverF=f; draw2d(); }
   if(sel.length===1){ const sf=F(sel[0]);
@@ -665,7 +710,7 @@ function hover(mx,my){
   if(!p){ tip.style.display='none'; return; }
   const t=T(f.type);
   tip.style.display='block';
-  tip.textContent=`${f.name} · cell ${p.i+1}/${cellCount(t)}\nraster x ${Math.floor(p.fx)}  y ${Math.floor(p.fy)}\n${p.u>0?`U${p.u}  ch ${p.ch}–${p.ch+p.cpp-1}`:'unpatched'}${p.dup?'\nCONFLICT':''}`;
+  tip.textContent=`${f.name} · cell ${p.i+1}/${cellCount(t)} · strip ${p.s+1}\nraster x ${Math.floor(p.fx)}  y ${Math.floor(p.fy)}\n${p.u>0?`U${p.u}  ch ${p.ch}–${p.ch+p.cpp-1}`:'unpatched'}${p.dup?'\nCONFLICT':''}`;
   tip.style.left=Math.min(mx+14,W2-200)+'px'; tip.style.top=Math.min(my+14,H2-70)+'px';
 }
 let liveRaf=0;
@@ -684,11 +729,13 @@ document.addEventListener('keydown',e=>{
   if($('pane-raster').hidden) return;
   if(mod&&e.key.toLowerCase()==='a'){ e.preventDefault(); sel=S.fixtures.map(f=>f.id); editType=null; renderInsp(); draw2d(); return; }
   if(mod&&e.key.toLowerCase()==='d'){ e.preventDefault(); duplicateSel(); return; }
-  if(e.key==='Escape'){ sel=[]; editType=null; renderInsp(); draw2d(); return; }
+  if(e.key==='Escape'){ if(stripEdit){ exitStripEdit(); return; } sel=[]; editType=null; renderInsp(); draw2d(); return; }
   if(e.key==='f'||e.key==='F'){ fit2d(); return; }
   if((e.key==='r'||e.key==='R')&&sel.length&&!mod){ sel.forEach(id=>{const f=F(id); f.rot=normDeg((f.rot||0)+(e.shiftKey?-90:90));}); commit(); renderInsp(); return; }
   if((e.key==='Delete'||e.key==='Backspace')&&sel.length){ e.preventDefault(); deleteSel(); return; }
   const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+  if(arrows[e.key]&&stripEdit&&stripSel!=null){ e.preventDefault(); const f=F(stripEdit), fr=frame(f), n=e.shiftKey?10:1, [dx,dy]=arrows[e.key].map(v=>v*n), o=(f.strips&&f.strips[stripSel])||[0,0];
+    setStrip(f,stripSel,o[0]+dx*fr.cs+dy*fr.sn,o[1]-dx*fr.sn+dy*fr.cs); commit(); renderInsp(); return; }
   if(arrows[e.key]&&sel.length){ e.preventDefault(); const n=e.shiftKey?10:1, [dx,dy]=arrows[e.key];
     sel.forEach(id=>{const f=F(id); f.x+=dx*n; f.y+=dy*n;}); commit(); }
 });
@@ -716,14 +763,14 @@ function duplicateSel(inPlace){
   const bb=src.map(worldAABB), minX=Math.min(...bb.map(b=>b[0])), maxX=Math.max(...bb.map(b=>b[2]));
   const shift=inPlace?0:Math.round(maxX-minX);
   let addr=highestFree();
-  const copies=src.map(f=>{ const c={...f,id:uid(),name:uniqueName(f.name),x:f.x+shift};
+  const copies=src.map(f=>{ const c={...f,id:uid(),name:uniqueName(f.name),x:f.x+shift}; if(f.strips) c.strips=JSON.parse(JSON.stringify(f.strips));
     if(f.u>0){ const t=T(c.type); addr=fitStart(t,addr); c.u=addr.u; c.ch=addr.ch; addr=nextFree(c,t); }
     S.fixtures.push(c); return c; });
   sel=copies.map(c=>c.id);
   if(!inPlace){ commit(); renderInsp(); toast(`Duplicated ${copies.length}, patched after the highest address`); }
   else { analyse(); renderInsp(); }
 }
-function deleteSel(){ const n=sel.length; S.fixtures=S.fixtures.filter(f=>!sel.includes(f.id)); sel=[]; commit(); renderInsp(); toast(`Deleted ${n} fixture${n>1?'s':''}`); }
+function deleteSel(){ if(stripEdit&&sel.includes(stripEdit)) exitStripEdit(); const n=sel.length; S.fixtures=S.fixtures.filter(f=>!sel.includes(f.id)); sel=[]; commit(); renderInsp(); toast(`Deleted ${n} fixture${n>1?'s':''}`); }
 function newType(){
   const t={id:'t-'+uid(),name:'New fixture',cols:1,rows:10,fmt:'rgb',cpp:3,order:'rows',ppu:0};
   S.types.push(t); editType=t.id; sel=[]; commit(); renderInsp();
@@ -801,6 +848,8 @@ function renderInsp(){
       <div class="lbl" style="margin-top:4px">DMX</div>
       <div class="row">${num('f_u','Universe',f.u,'min="0"')}${num('f_ch','Start channel',f.ch,'min="1" max="512"')}</div>
       <div class="calc" id="f_calc"></div>
+      ${stripCount(t)>1?`<div class="lbl" style="margin-top:4px">Strips</div><div class="calc">${stripEdit===f.id?`Moving strips${stripSel!=null?` · strip ${stripSel+1} selected (arrows nudge)`:''}. Esc when done.`:`${stripCount(t)} strips${stripsMoved(f)?` · <b>${stripsMoved(f)} moved</b>`:''}. Double-click the fixture to move them one by one.`}</div>
+      <div class="row">${stripEdit===f.id?'<button class="sm" id="f_strips_done">Done</button>':'<button class="sm" id="f_strips_edit">Move strips</button>'}${stripsMoved(f)?'<button class="sm" id="f_strips_reset">Reset strips</button>':''}</div>`:''}
       <div class="row"><button class="sm" id="f_after">Patch after previous</button><button class="sm" id="f_dupb">Duplicate</button><button class="sm danger" id="f_delb">Delete</button></div>
     </div>` + typeForm(t);
   } else if(sel.length>1){
@@ -816,7 +865,7 @@ function renderInsp(){
   } else if(!gdtfPending){
     h+=`<div class="sec"><h3>Nothing selected</h3><div class="note">Click a fixture on the raster to edit its position and patch, or press Add next to a type in the library.</div></div>`;
   }
-  h+=`<div class="sec"><div class="lbl">Shortcuts</div><div class="kbd"><kbd>⌘/Ctrl D</kbd> duplicate · <kbd>Alt</kbd>-drag copy<br><kbd>←↑→↓</kbd> nudge 1 px · <kbd>Shift</kbd> 10 px<br><kbd>R</kbd> rotate 90° · round handle: free rotate (<kbd>Shift</kbd> 15°)<br><kbd>Del</kbd> delete · <kbd>⌘/Ctrl Z</kbd> undo · <kbd>F</kbd> fit<br><kbd>Shift</kbd>-click add to selection</div></div>`;
+  h+=`<div class="sec"><div class="lbl">Shortcuts</div><div class="kbd"><kbd>⌘/Ctrl D</kbd> duplicate · <kbd>Alt</kbd>-drag copy<br><kbd>←↑→↓</kbd> nudge 1 px · <kbd>Shift</kbd> 10 px<br><kbd>R</kbd> rotate 90° · round handle: free rotate (<kbd>Shift</kbd> 15°)<br><kbd>Del</kbd> delete · <kbd>⌘/Ctrl Z</kbd> undo · <kbd>F</kbd> fit<br><kbd>Shift</kbd>-click add to selection<br>Double-click a fixture: move its strips · <kbd>Esc</kbd> done</div></div>`;
   el.innerHTML=h; updateInspFields();
 }
 function updateInspFields(){
@@ -857,6 +906,9 @@ $('insp').addEventListener('click',e=>{
   if(id==='g_cancel'){ gdtfPending=null; renderInsp(); return; }
   const f=sel.length===1?F(sel[0]):null, t=f?T(f.type):(editType?T(editType):null);
   if(id==='f_after'&&f){ const a=fitStart(t,lastPatchedBefore(S.fixtures.indexOf(f))); f.u=a.u; f.ch=a.ch; commit(); renderInsp(); toast(`${f.name} → ${f.u}.${f.ch}`); }
+  if(id==='f_strips_edit'&&f){ stripEdit=f.id; stripSel=null; renderInsp(); draw2d(); toast(`Moving strips in ${f.name}. Drag a strip; Esc when done.`); }
+  if(id==='f_strips_done') exitStripEdit();
+  if(id==='f_strips_reset'&&f){ delete f.strips; commit(); renderInsp(); toast(`${f.name}: strips back in line`); }
   if((id==='f_r90m'||id==='f_r90p')&&f){ f.rot=normDeg((f.rot||0)+(id==='f_r90p'?90:-90)); commit(); renderInsp(); }
   if(id==='f_dupb'||id==='m_dup') duplicateSel();
   if(id==='f_delb'||id==='m_del') deleteSel();
