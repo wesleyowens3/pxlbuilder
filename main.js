@@ -72,6 +72,43 @@ ipcMain.handle('saveMany', async (_e, { files }) => {
   return r.filePaths[0];
 });
 
+/* ---------- disguise table link: open a table CSV from a project, save it back with a dated backup ---------- */
+const linkedCsv = new Set(); // files the person chose in a dialog this session; anything else needs their OK first
+const stamp = () => { const d = new Date(), z = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`; };
+ipcMain.handle('csv:open', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Open a DMX table from a disguise project', properties: ['openFile'], filters: [{ name: 'disguise DMX table', extensions: ['csv'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const p = r.filePaths[0]; linkedCsv.add(p);
+  return { path: p, name: path.basename(p), text: await fs.readFile(p, 'utf8') };
+});
+ipcMain.handle('csv:link', async (_e, suggest) => {
+  const r = await dialog.showSaveDialog(win, { title: 'Choose the table file the DMX screen uses', defaultPath: suggest || 'table.csv', buttonLabel: 'Link', filters: [{ name: 'disguise DMX table', extensions: ['csv'] }] });
+  if (r.canceled || !r.filePath) return null;
+  linkedCsv.add(r.filePath); return { path: r.filePath, name: path.basename(r.filePath) };
+});
+ipcMain.handle('csv:save', async (_e, { target, text }) => {
+  if (typeof target !== 'string' || !/\.csv$/i.test(target)) return { ok: false, error: 'not a CSV file' };
+  if (!linkedCsv.has(target)) { // e.g. a link saved in the project from an earlier session
+    const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Overwrite', 'Cancel'], defaultId: 0, cancelId: 1,
+      message: `Overwrite ${path.basename(target)}?`, detail: `${target}\n\nThe current file is copied to the backup folder next to it first.` });
+    if (r.response !== 0) return null;
+    linkedCsv.add(target);
+  }
+  let backup = null;
+  try {
+    if (fsSync.existsSync(target)) {
+      const dir = path.join(path.dirname(target), 'backup');
+      await fs.mkdir(dir, { recursive: true });
+      backup = path.join(dir, `${path.basename(target, path.extname(target))}_${stamp()}.csv`);
+      await fs.copyFile(target, backup);
+    }
+  } catch (e) { return { ok: false, error: `could not make the backup (${e.code || e.message}), so nothing was overwritten` }; }
+  try { await fs.writeFile(target, text); }
+  catch (e) { if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) return { ok: false, locked: true, backup }; return { ok: false, error: e.code || e.message }; }
+  return { ok: true, backup };
+});
+
 // OBJ models can be hundreds of MB: stream them to the renderer in chunks instead of one buffer.
 function streamObj(p) {
   return new Promise((resolve, reject) => {
@@ -122,6 +159,7 @@ const template = [
     { type: 'separator' },
     { label: 'Save Project…', accelerator: 'CmdOrCtrl+S', click: send('save') },
     { label: 'Export disguise CSV…', accelerator: 'CmdOrCtrl+E', click: send('export') },
+    { label: 'Save to Linked disguise Table', accelerator: 'CmdOrCtrl+Shift+S', click: send('saveLinked') },
     { label: 'Copy CSV', accelerator: 'CmdOrCtrl+Shift+C', click: send('copy') },
     ...(isMac ? [] : [{ type: 'separator' }, { role: 'quit' }])
   ]},

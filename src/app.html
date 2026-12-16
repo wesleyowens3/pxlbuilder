@@ -214,6 +214,10 @@ tr.gap td{color:var(--mute)} tr.dup td{color:var(--bad)}
         </select></label></div>
       <div class="note" id="exportNote"></div>
     </div>
+    <div class="sec">
+      <div class="lbl">disguise project</div>
+      <div id="linkBox"></div>
+    </div>
   </aside>
 
   <main class="panel">
@@ -1041,12 +1045,87 @@ $('insp').addEventListener('click',e=>{
     catch(err){ toast('Could not build: '+err.message); } }
 });
 
+/* ================= disguise table link (DMX Screens) ================= */
+// Read a disguise DMX table (x,y,universe,channel) back into editable fixtures. Pixels are chained in patch order
+// (same universe, next channel; or the next universe's channel 1 once a universe is full), and each straight run of
+// equally spaced pixels becomes one strip fixture, so the rebuilt table patches every pixel exactly as before.
+function importDisguiseCsv(text,name){
+  const lines=text.replace(/\r/g,'').split('\n').map(l=>l.trim()).filter(Boolean);
+  if(!lines.length) throw new Error('the file is empty');
+  const start=/^[^\d-]/.test(lines[0])?1:0, px=[]; let W=0,H=0,blanks=0;
+  for(let i=start;i<lines.length;i++){ const c=lines[i].split(/[,;\t]/).map(v=>+v.trim()); if(c.length<4||c.slice(0,4).some(v=>!Number.isFinite(v))) throw new Error(`line ${i+1} is not x,y,universe,channel`);
+    const [x,y,u,ch]=c; W=Math.max(W,x+1); H=Math.max(H,y+1); if(u>0&&ch>0) px.push({x,y,u,ch}); else blanks++; }
+  if(!px.length) throw new Error('no patched pixels (every row is universe 0)');
+  // channels per pixel: the most common channel step inside a universe
+  const byU=new Map(); px.forEach(p=>{ if(!byU.has(p.u)) byU.set(p.u,[]); byU.get(p.u).push(p); });
+  const steps=new Map(); for(const a of byU.values()){ a.sort((p,q)=>p.ch-q.ch); for(let i=1;i<a.length;i++){ const d=a[i].ch-a[i-1].ch; if(d>0) steps.set(d,(steps.get(d)||0)+1); } }
+  const cpp=[...steps].sort((a,b)=>b[1]-a[1])[0]?.[0]||3;
+  const ppu=Math.max(1,...px.map(p=>Math.floor((p.ch-1)/cpp)+1));
+  const key=(u,ch)=>u*1e4+ch, at=new Map(); px.forEach(p=>{ if(!at.has(key(p.u,p.ch))) at.set(key(p.u,p.ch),p); });
+  const next=p=>{ const k=Math.floor((p.ch-1)/cpp); return k+1<ppu&&p.ch+2*cpp-1<=512?at.get(key(p.u,p.ch+cpp)):at.get(key(p.u+1,1)); };
+  const prevOf=new Map(); for(const p of at.values()){ const n=next(p); if(n&&!prevOf.has(n)) prevOf.set(n,p); }
+  const runs=[], done=new Set();
+  for(const p of [...at.values()].sort((a,b)=>a.u-b.u||a.ch-b.ch)){ if(done.has(p)||prevOf.has(p)&&!done.has(prevOf.get(p))) continue;
+    let run=[p]; done.add(p); let q=next(p);
+    while(q&&!done.has(q)){ const a=run.at(-1), b=run.length>1?run.at(-2):null, dx=q.x-a.x, dy=q.y-a.y;
+      if(dx===0&&dy===0||b&&(dx!==a.x-b.x||dy!==a.y-b.y)){ runs.push(run); run=[]; } // corner or stacked pixel: new strip
+      run.push(q); done.add(q); q=next(q); }
+    runs.push(run); }
+  for(const p of px) if(!done.has(p)) runs.push([p]); // e.g. a second pixel on an address that is already used
+  const types=new Map(), fixtures=[];
+  const typeFor=n=>{ if(!types.has(n)) types.set(n,{id:'t-'+uid(),name:`Strip ${n} px`,cols:n,rows:1,fmt:cpp===3?'rgb':cpp===4?'rgbw':cpp===1?'mono':'custom',cpp,order:'rows',ppu}); return types.get(n); };
+  runs.forEach((r,i)=>{ const n=r.length, a=r[0], z=r[n-1];
+    const dx=n>1?(r[1].x-a.x):1, dy=n>1?(r[1].y-a.y):0, step=Math.hypot(dx,dy)||1;
+    const cx=(a.x+z.x)/2+.5, cy=(a.y+z.y)/2+.5, w=n*step, h=Math.max(1,Math.min(step,1));
+    fixtures.push({id:uid(),name:`U${a.u}.${a.ch}`,type:typeFor(n).id,x:r2(cx-w/2),y:r2(cy-h/2),w:r2(w),h,rot:normDeg(Math.atan2(dy,dx)*180/Math.PI),u:a.u,ch:a.ch,flipH:false,flipV:false,on:true}); });
+  const total=W*H, fill=px.length+blanks===total?'raster':blanks?'rows':'none';
+  return {name:name.replace(/\.csv$/i,''),raster:{w:W,h:H},snap:1,fill,types:[...types.values()],fixtures,link:null};
+}
+// the rebuilt table must match the file pixel for pixel; returns how many pixels differ
+function diffAgainstCsv(text){
+  const want=new Map(); text.replace(/\r/g,'').split('\n').forEach(l=>{ const c=l.split(/[,;\t]/).map(Number); if(c.length>=4&&c.slice(0,4).every(Number.isFinite)&&c[2]>0) want.set(c[0]+','+c[1],c[2]+'.'+c[3]); });
+  let bad=0; const have=new Map(); exportRows().forEach(r=>{ if(r.u>0) have.set(r.x+','+r.y,r.u+'.'+r.ch); });
+  for(const [k,v] of want) if(have.get(k)!==v) bad++; for(const k of have.keys()) if(!want.has(k)) bad++;
+  return bad;
+}
+function renderLink(){
+  const el=$('linkBox'); if(!el) return;
+  if(!window.pxl?.csvSave){ el.innerHTML='<div class="note">Open and save a table inside a disguise project with the desktop app.</div>'; return; }
+  const L=S.link;
+  el.innerHTML=`<div class="row"><button id="lkOpen">Open table from disguise project…</button></div>
+    ${L?`<div class="src">Linked: ${esc(L.path)}</div><div class="row"><button class="primary" id="lkSave">Save to disguise</button><button class="sm" id="lkRelink">Change…</button><button class="sm" id="lkUnlink">Unlink</button></div>
+      ${L.locked?`<div class="note" style="color:var(--warn)">! ${esc(L.locked)}</div><div class="row"><button class="sm" id="lkSaveAs">Save under a new name…</button></div>`:''}
+      ${L.last?`<div class="note">${esc(L.last)}</div>`:''}`
+    :`<div class="row"><button class="sm" id="lkLink">Link to disguise table…</button></div><div class="note">Pick the CSV a DMX table screen uses (Objects/Table in the project). Every save keeps a copy in a backup folder next to it, named with the date and time.</div>`}`;
+}
+async function linkSave(asNew){
+  const L=S.link; if(!L) return;
+  let target=L.path;
+  if(asNew){ const r=await window.pxl.csvLink(L.path.replace(/\.csv$/i,'')+'_v2.csv'); if(!r) return; target=r.path; }
+  const eol=L.eol||'\n', res=await window.pxl.csvSave(target,eol==='\n'?csvText():csvText().replace(/\n/g,eol)); // keep the file's own line endings
+  if(res?.ok){ S.link={path:target,name:target.split(/[\\/]/).pop(),eol,last:`Saved ${new Date().toLocaleTimeString()}${res.backup?` · backup: backup/${res.backup.split(/[\\/]/).pop()}`:' · new file, nothing to back up'}`}; lastSnap=JSON.stringify(S); save(); renderLink();
+    toast(asNew?`Saved as ${S.link.name}. Point the screen's Table at it in Designer.`:`Saved to ${S.link.name}`); }
+  else if(res?.locked){ L.locked=`${L.name} is in use by another program (probably Designer), so it was not overwritten. Your backup is safe.`; renderLink(); toast('The table file is locked'); }
+  else if(res){ toast('Could not save: '+res.error); }
+}
+$('linkBox').addEventListener('click',async e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  if(b.id==='lkOpen'){ const f=await window.pxl.csvOpen(); if(!f) return;
+    try{ const p=importDisguiseCsv(f.text,f.name); p.link={path:f.path,name:f.name,eol:/\r\n/.test(f.text)?'\r\n':'\n'}; pushReplace(p);
+      const bad=diffAgainstCsv(f.text); toast(bad?`Opened ${f.name}, but ${bad} pixels differ from the file. Check before saving.`:`Opened ${f.name}: ${p.fixtures.length} strips, every pixel as in the file`); }
+    catch(err){ toast(`${f.name}: ${err.message}`); } }
+  if(b.id==='lkLink'||b.id==='lkRelink'){ const r=await window.pxl.csvLink(S.link?.path||`${fileBase()}.csv`); if(!r) return; S.link={path:r.path,name:r.name}; lastSnap=JSON.stringify(S); save(); renderLink(); }
+  if(b.id==='lkUnlink'){ S.link=null; lastSnap=JSON.stringify(S); save(); renderLink(); }
+  if(b.id==='lkSave') linkSave(false);
+  if(b.id==='lkSaveAs') linkSave(true);
+});
+
 /* ================= auto-patch ================= */
 $('apAll').onclick=()=>{ autoPatch(S,S.fixtures,Math.max(1,+$('apU').value||1),Math.min(512,Math.max(1,+$('apC').value||1)),$('apNew').checked); commit(); renderInsp(); toast(`Patched ${S.fixtures.length} fixtures`); };
 $('apSel').onclick=()=>{ const list=sel.map(F).filter(Boolean); autoPatch(S,list,Math.max(1,+$('apU').value||1),Math.min(512,Math.max(1,+$('apC').value||1)),$('apNew').checked); commit(); renderInsp(); toast(`Patched ${list.length} selected fixtures`); };
 
 /* ================= raster controls ================= */
-function syncControls(){ $('rw').value=S.raster.w; $('rh').value=S.raster.h; $('snap').value=String(S.snap||1); $('fillMode').value=S.fill||'raster'; $('srcName').textContent=S.name||''; $('docTitle').textContent=S.name||'Untitled'; $('projName').value=S.name||''; if(window.pxl) document.title=`${S.name||'Untitled'} — PXLBuilder`; }
+function syncControls(){ renderLink(); $('rw').value=S.raster.w; $('rh').value=S.raster.h; $('snap').value=String(S.snap||1); $('fillMode').value=S.fill||'raster'; $('srcName').textContent=S.name||''; $('docTitle').textContent=S.name||'Untitled'; $('projName').value=S.name||''; if(window.pxl) document.title=`${S.name||'Untitled'} — PXLBuilder`; }
 $('rw').onchange=()=>{ S.raster.w=Math.max(1,Math.round(+$('rw').value||1)); commit(); fit2d(); };
 $('rh').onchange=()=>{ S.raster.h=Math.max(1,Math.round(+$('rh').value||1)); commit(); fit2d(); };
 $('snap').onchange=()=>{ S.snap=+$('snap').value; commit(); };
@@ -1943,7 +2022,7 @@ if(window.pxl){
   const tabTo=k=>document.querySelector(`.tab[data-tab="${k}"]`).click();
   const CMD={
     new:()=>{ pushReplace({name:'Untitled',raster:{w:S.raster.w,h:S.raster.h},snap:S.snap||1,fill:S.fill,types:S.types.map(t=>({...t})),fixtures:[]}); toast('New project. Fixture types kept. Undo to go back.'); },
-    save:()=>$('saveProj').click(), export:()=>$('dlCsv').click(), copy:()=>$('cpCsv').click(),
+    save:()=>$('saveProj').click(), export:()=>$('dlCsv').click(), saveLinked:()=>{ if(S.link) linkSave(false); else toast('Link a disguise table first (DMX Screens → disguise project).'); }, copy:()=>$('cpCsv').click(),
     undo:()=>inField()?document.execCommand('undo'):undo(), redo:()=>inField()?document.execCommand('redo'):redo(),
     selectAll:()=>{ if(inField()) document.activeElement.select?.(); else { sel=S.fixtures.map(f=>f.id); editType=null; renderInsp(); draw2d(); } },
     duplicate:()=>{ if(!inField()) duplicateSel(); }, rotate:()=>{ if(sel.length){ sel.forEach(id=>{const f=F(id); f.rot=normDeg((f.rot||0)+90);}); commit(); renderInsp(); } },

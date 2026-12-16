@@ -19,6 +19,10 @@ disguise prep tools by PXLBOX.
   Top (pixel 1 bottom-left) or a custom grid pasted from a spreadsheet.
   Double-click a fixture to move its strips (columns or rows of pixels) one by one; the fixture stays one group
   and its patch does not change.
+  **disguise project link (desktop):** open a table CSV straight from a Designer project (it is rebuilt as editable strips,
+  pixel for pixel), or link a table you built here to one. *Save to disguise* overwrites that file in place and first copies
+  the current version to `backup/<name>_YYYY-MM-DD_HH-MM-SS.csv` next to it. If Designer has the file locked, nothing is
+  overwritten and you can save under a new name instead.
 
 Reference result (663 MB Vectorworks 2016 OBJ, 7.8M triangles, 4 classes): 424k triangles, 11 MB across 4 files on the
 Balanced preset, about 8 s to load and optimise.
@@ -78,6 +82,7 @@ You can also launch the app with an `.obj` path (or use Open With) to load it st
 | | |
 |---|---|
 | ⌘/Ctrl O · S · E | Open · Save project · Export CSV |
+| ⌘/Ctrl ⇧S | Save to linked disguise table |
 | ⌘/Ctrl Z · ⇧⌘Z / Ctrl Y | Undo · Redo |
 | ⌘/Ctrl D · Alt-drag | Duplicate |
 | R · ⇧R | Rotate selection ±90° |
